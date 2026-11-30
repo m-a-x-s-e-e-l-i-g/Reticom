@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Query
 
-from .intel_sources import OVERPASS_URL, IntelSourceError, fetch_bytes
+from .intel_sources import OVERPASS_URL, PHOTON_URL, IntelSourceError, _coord, _json, _text, fetch_bytes
 
 
 FILTERS = {
@@ -54,8 +54,40 @@ def nearest_landmark(query: str, lat: float, lon: float, *, fetch=fetch_bytes):
     return result
 
 
+def search_places(query: str, *, fetch=fetch_bytes):
+    payload = _json(fetch(f"{PHOTON_URL}?{urlencode({'q': query, 'limit': 6})}", timeout=6, max_bytes=64_000))
+    if not isinstance(payload, dict) or not isinstance(payload.get("features"), list):
+        raise IntelSourceError("Invalid place search response")
+    results = []
+    for feature in payload["features"][:6]:
+        if not isinstance(feature, dict):
+            continue
+        geometry, props = feature.get("geometry"), feature.get("properties")
+        if not isinstance(geometry, dict) or geometry.get("type") != "Point" or not isinstance(props, dict):
+            continue
+        coordinates = _coord(geometry.get("coordinates"))
+        street = " ".join(filter(None, (_text(props.get(key), 100) for key in ("street", "housenumber"))))
+        name = _text(props.get("name"), 160) or street
+        if coordinates is None or not name:
+            continue
+        context = dict.fromkeys([street, *(_text(props.get(key), 80) for key in ("city", "state", "country"))])
+        detail = ", ".join(part for part in context if part and part != name)
+        results.append({"name": name, "detail": detail, "coordinates": coordinates,
+                        "zoom": 12 if props.get("type") in ("city", "district", "locality", "county", "state", "country") else 16})
+    return results
+
+
 def landmark_router():
     router = APIRouter()
+
+    @router.get("/api/map/search")
+    def search(q: str = Query(min_length=2, max_length=160)):
+        if len(q.strip()) < 2:
+            raise HTTPException(422, "Enter at least two characters to search.")
+        try:
+            return {"results": search_places(q.strip())}
+        except IntelSourceError as exc:
+            raise HTTPException(503, "Place search is unavailable. Try again shortly.") from exc
 
     @router.get("/api/map/landmark")
     def lookup(q: str = Query(min_length=1, max_length=64), lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=180)):

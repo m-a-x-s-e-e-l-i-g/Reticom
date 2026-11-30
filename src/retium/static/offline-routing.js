@@ -1,6 +1,5 @@
 import {calculatedRouteUrl} from "./route-navigation.js?v=20260909-7";
 import {formatMapBytes} from "./map-offline.js?v=20260903-1";
-import {createRoutingCatalogue} from "./routing-catalogue.js?v=20260907-1";
 
 export const ROUTING_MODE_KEY = "reticom-routing-mode";
 
@@ -92,23 +91,20 @@ export function initOfflineRoutingSettings() {
           const result = await response.json();
           if (!response.ok) throw new Error(result.detail || "Pack could not be removed");
           render(result);
-          catalogue.refresh();
         } catch (error) { status.textContent = error.message; remove.disabled = false; }
       });
       row.append(text, remove);
       list.append(row);
     }
-    if (!list.childElementCount) list.textContent = "No regions saved yet. Choose a download below.";
+    if (!list.childElementCount) list.textContent = "No routing packs installed.";
   };
   const refresh = async () => {
-    catalogue.refresh();
     try {
       const response = await fetch("/api/offline-routing", {cache: "no-store"});
       if (!response.ok) throw new Error("Routing storage could not be read");
       render(await response.json());
     } catch (error) { status.textContent = error.message; }
   };
-  const catalogue = createRoutingCatalogue(section, () => refresh());
   input.addEventListener("change", async () => {
     const file = input.files?.[0];
     if (!file) return;
@@ -121,7 +117,6 @@ export function initOfflineRoutingSettings() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Routing pack import failed");
       render(data);
-      catalogue.refresh();
     } catch (error) { status.textContent = error.message; }
     finally { input.disabled = false; input.value = ""; section.removeAttribute("aria-busy"); }
   });

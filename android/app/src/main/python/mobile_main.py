@@ -84,7 +84,7 @@ def start(files_dir: str, relay_host: str = "", relay_port: int = 4242) -> bool:
         config_dir, data_dir = _prepare(Path(files_dir), relay_host, relay_port)
         if RNS.Reticulum.get_instance() is None:
             # RNS installs process signal handlers during construction. Initialise it
-            # on Android's main service thread, then let the web server reuse it.
+            # on the thread which started Python, then let the web server reuse it.
             RNS.Reticulum(str(config_dir))
         _thread = threading.Thread(
             target=_run,

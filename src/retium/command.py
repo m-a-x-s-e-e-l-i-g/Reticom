@@ -224,7 +224,6 @@ def create_command_app(config_dir: Path, data_dir: Path, factory: Callable, loca
             yield
         finally:
             await public_intel.traffic.close()
-            await offline_routes.downloads.close()
             await asyncio.to_thread(offline_routes.store.close)
             for team_id in list(teams.apps):
                 await teams.stop(team_id)

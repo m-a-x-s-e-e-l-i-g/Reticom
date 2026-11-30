@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from retium.intel_packs import IntelPackStore, intel_router
 from retium.intel_sources import TRANSITOUS_TRIP_URL, TRANSITOUS_URL, TRANSIT_POSITION_URLS
 from retium.navigation import encode_coordinates
-from retium.transit import PublicTransit, _merge, _transitous_segments, decode_vehicles
+from retium.transit import PublicTransit, _merge, _route_window, _transitous_segments, decode_vehicles
 
 
 NOW = 1_800_000_000
@@ -36,11 +36,11 @@ def field(tag, value):
     return varint(tag << 3 | 2) + varint(len(value)) + value
 
 
-def entity(identity, lon, timestamp):
+def entity(identity, lon, timestamp, *, motion=b"", status=b""):
     trip = field(1, "trip_1") + field(5, "64")
-    location = field(1, 42.3) + field(2, lon)
+    location = field(1, 42.3) + field(2, lon) + motion
     vehicle = field(1, identity)
-    return field(2, field(1, f"e-{identity}") + field(4, field(1, trip) + field(2, location) + field(5, timestamp) + field(8, vehicle)))
+    return field(2, field(1, f"e-{identity}") + field(4, field(1, trip) + field(2, location) + status + field(5, timestamp) + field(8, vehicle)))
 
 
 def transport_snapshot():
@@ -65,6 +65,26 @@ def test_gtfs_snapshot_keeps_newest_position_and_drops_stale_reports():
         decode_vehicles(transport_snapshot()[:-1], "mbta", NOW)
 
 
+def test_gtfs_velocity_is_optional_and_stopped_at_overrides_speed():
+    motion = field(3, 90.0) + field(5, 10.0)
+    snapshot = field(1, field(1, "2.0")) + entity("moving", -71.1, NOW, motion=motion)
+    snapshot += entity("stopped", -71.1, NOW, motion=motion, status=field(4, 1))
+    snapshot += entity("unknown", -71.1, NOW)
+    moving, stopped, unknown = decode_vehicles(snapshot, "mbta", NOW)
+    assert moving["course"] == 90 and moving["speed_knots"] == pytest.approx(10 * 3600 / 1852)
+    assert stopped["speed_knots"] == 0
+    assert "course" not in unknown and "speed_knots" not in unknown
+
+
+def test_route_motion_window_preserves_turns_and_ends_at_arrival():
+    points = [[179.99, 0], [-180, 0], [-180, 0], [-180, 0.01]]
+    window = _route_window(points, NOW, NOW + 20, NOW + 7)
+    assert len(window) == 3
+    for point, expected in zip(window, [[0, 179.997, 0], [3, -180, 0], [13, -180, .01]]):
+        assert point == pytest.approx(expected)
+    assert _route_window(points, NOW, NOW + 20, NOW)[-1][0] == 15
+
+
 def test_combines_live_feeds_and_falls_back_without_schedule_only_trips():
     rows = [segment("us-ma-mbta", "trip_1"), segment("us-flixbus", "other"),
             segment("us-flixbus", "other"), segment("us-ma-mbta", "scheduled", realtime=False)]
@@ -87,6 +107,7 @@ def test_combines_live_feeds_and_falls_back_without_schedule_only_trips():
     assert gps["properties"]["estimated"] is False
     assert gps["properties"]["trip_ref"] == rows[0]["trips"][0]["tripId"]
     assert estimate["properties"]["estimated"] is True
+    assert estimate["properties"]["motion_path"][0][1:] == estimate["geometry"]["coordinates"]
     assert estimate["geometry"]["coordinates"] == pytest.approx([-71.12, 42.3])
     assert transit.load(BOSTON, 12) == result
     assert calls == ["mbta", "transitous"]

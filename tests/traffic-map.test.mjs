@@ -15,6 +15,18 @@ test("classification, type and search combine without assuming civilian ownershi
   assert.equal(trafficDisplayData("flights",source,{affiliation:"unknown"},now).features[0].id,"unknown");
   assert.equal(normalizeTrafficFilters({flights:{type:"invalid"}}).flights.type,"all");
 });
+test("OGN uses its own live layer, aircraft icons and short expiry", () => {
+  const glider = point("ogn-one", {traffic_pack:"ogn", traffic_type:"glider", altitude_m:450});
+  const drone = point("ogn-two", {traffic_pack:"ogn", traffic_type:"drone", title:"Drone / UAV"});
+  const expired = point("ogn-old", {traffic_pack:"ogn", traffic_type:"drone", position_time:now-121, traffic_selected:true});
+  const source = data(glider, drone, expired);
+  assert.deepEqual(trafficDisplayData("ogn", source, {}, now).features.map(f=>f.properties.traffic_icon), ["glider", "drone"]);
+  assert.deepEqual(trafficDisplayData("ogn", source, {type:"drone"}, now).features.map(f=>f.id), [drone.id]);
+  assert.match(intelPackUrls("ogn", {west:4,south:50,east:5,north:51}, 9)[0], /live\/ogn\?/);
+  const details = intelFeatureHtml(drone, {id:"ogn", title:"Gliders & drones", source:"Open Glider Network"});
+  assert.match(details, /Drone \/ UAV|Drones \/ UAVs/);
+  assert.doesNotMatch(details, /ICAO address|ADSB\.lol|Vessel details/);
+});
 test("last-seen positions remain cached for 30 minutes and selected targets stay visible", () => {
   const source = data(point("recent"),point("stale",{position_time:now-180}),point("expired",{position_time:now-1801}),point("invalid",{position_time:"bad"}));
   const display=trafficDisplayData("flights",source,{},now);

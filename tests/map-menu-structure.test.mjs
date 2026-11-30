@@ -1,12 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
 import {mapLocationInfo} from "../src/retium/static/map-location-info.js";
+import {distanceMeters} from "../src/retium/static/location-filter.js";
 import mgrs from "../src/retium/static/vendor/geographiclib-mgrs/index.mjs";
 
 const html = readFileSync(new URL("../src/retium/static/index.html", import.meta.url), "utf8");
 const css = readFileSync(new URL("../src/retium/static/styles.css", import.meta.url), "utf8");
 const app = readFileSync(new URL("../src/retium/static/app.js", import.meta.url), "utf8");
+
+test("comms-only selects the regular Feed tab and shares its PTT control", () => {
+  const mode = app.slice(app.indexOf("function updateCommsMode("), app.indexOf('$("commsOnlyToggle").addEventListener'));
+  assert.match(mode, /setFieldPage\("feed"\)/);
+  assert.doesNotMatch(html, /id="(?:fieldRadioPage|radioPttButton)"/);
+  assert.match(between('id="fieldFeedPage"', 'id="fieldOpsPage"'), /id="feedPttButton"/);
+});
 
 test("PTT returns after review is saved or discarded", () => {
   assert.match(css, /\.map-draw-controls\.is-reviewing:not\(\.hidden\) ~ \.map-actions \.ptt-button/);
@@ -68,4 +77,25 @@ test("location info formats the clicked point for GPS, MGRS and Google Maps", ()
   assert.equal(link.searchParams.get("query"), "-33.856900,151.215200");
   assert.equal(mapLocationInfo({lat: 0, lon: 0}).gps, "0.000000, 0.000000");
   assert.equal(mapLocationInfo({lat: 91, lon: 0}, mgrs), null);
+});
+
+test("location info measures from the device or its own Command position", () => {
+  const distance = app.slice(app.indexOf("function renderMapLocationDistance("), app.indexOf("async function openMapLocationInfo("));
+  const format = app.slice(app.indexOf("function formatNavigationDistance("), app.indexOf("function readIncomingAlertPreference("));
+  const output = {};
+  const editor = {scope: "field", location: {lat: 0, lon: 0.01}, locationInfo: {querySelector: () => output}};
+  const fix = {coords: {latitude: 0, longitude: 0, approximate: true}};
+  const commandMarker = {type: "marker.created", marker_type: "command-post", label: "Command position", lat: 0, lon: 0};
+  const render = runInNewContext(`${format}\n${distance}\nrenderMapLocationDistance`, {
+    distanceMeters, cachedLocationPosition: () => null, localIdentityHash: "me",
+    commandEvents: [{...commandMarker, lon: 1, network: {sender_hash: "other"}}, {...commandMarker, network: {sender_hash: "me"}}],
+  });
+  render(editor, fix);
+  assert.equal(output.textContent, "Straight-line distance · ≈ 1.1 km");
+  render(editor);
+  assert.match(output.textContent, /no current position/i);
+  render({...editor, scope: "command"});
+  assert.equal(output.textContent, "From Command position · 1.1 km");
+  render({...editor, location: {lat: -2.5, lon: 180}}, {coords: {latitude: 2.5, longitude: 0}});
+  assert.equal(output.textContent, "Straight-line distance · 20015 km");
 });

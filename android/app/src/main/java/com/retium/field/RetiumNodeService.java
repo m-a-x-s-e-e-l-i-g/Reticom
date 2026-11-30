@@ -22,6 +22,11 @@ import android.util.Log;
 import android.view.KeyEvent;
 
 import com.chaquo.python.Python;
+import com.chaquo.python.PyObject;
+import com.chaquo.python.android.AndroidPlatform;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class RetiumNodeService extends Service {
     private static final String ACTION_SHUT_DOWN = "com.retium.field.SHUT_DOWN";
@@ -32,15 +37,21 @@ public final class RetiumNodeService extends Service {
     private static final int NOTIFICATION_ID = 8142;
     public static final String ACTION_HARDWARE_PTT = "com.retium.field.HARDWARE_PTT";
     public static final String EXTRA_HARDWARE_PTT_ACTION = "hardware_ptt_action";
+    static final String EXTRA_RETRY_STARTUP = "retry_startup";
+    private static final ExecutorService NODE_WORKER = Executors.newSingleThreadExecutor(
+            task -> new Thread(task, "retium-node-startup"));
+    static volatile int startupMessage = R.string.startup_runtime;
     private WifiManager.MulticastLock multicastLock;
     private WifiManager.WifiLock wifiLock;
     private BackgroundAlertController backgroundAlerts;
     private static volatile LocationUpdateController locationUpdates;
+    private static BluetoothTransport bluetoothTransport;
     private boolean appForeground;
     private MediaSession pttMediaSession;
 
     public static boolean isShuttingDown() { return shuttingDown; }
     static LocationUpdateController locationUpdates() { return locationUpdates; }
+    static BluetoothTransport bluetoothTransport() { return bluetoothTransport; }
 
     @Override
     public void onCreate() {
@@ -51,19 +62,31 @@ public final class RetiumNodeService extends Service {
         promoteForeground(false, "Starting Reticulum…");
         configurePttMediaSession();
         acquireNetworkLocks();
-        Python.getInstance()
-                .getModule("mobile_main")
-                .callAttr(
-                        "start",
-                        getFilesDir().getAbsolutePath(),
-                        BuildConfig.RETICOM_TRANSPORT_HOST,
-                        BuildConfig.RETICOM_TRANSPORT_PORT
-                );
+        startPythonNode();
         backgroundAlerts = new BackgroundAlertController(this);
         backgroundAlerts.start();
         locationUpdates = new LocationUpdateController(this);
+        bluetoothTransport = new BluetoothTransport(this);
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.notify(NOTIFICATION_ID, buildNotification(serviceStatus()));
+    }
+
+    private void startPythonNode() {
+        NODE_WORKER.execute(() -> {
+            if (shuttingDown) return;
+            try {
+                // Reticulum installs Python signal handlers on the thread that starts Python.
+                if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
+                PyObject mobile = Python.getInstance().getModule("mobile_main");
+                startupMessage = R.string.startup_node;
+                mobile.callAttr("start", getFilesDir().getAbsolutePath(),
+                        BuildConfig.RETICOM_TRANSPORT_HOST, BuildConfig.RETICOM_TRANSPORT_PORT);
+                startupMessage = R.string.startup_server;
+            } catch (RuntimeException error) {
+                Log.e("ReticomService", "Local node startup failed", error);
+                startupMessage = R.string.startup_node_failed;
+            }
+        });
     }
 
     @Override
@@ -79,6 +102,7 @@ public final class RetiumNodeService extends Service {
         if (intent != null && backgroundAlerts != null) {
             String action = intent.getAction();
             if (BackgroundAlertController.ACTION_APP_VISIBILITY.equals(action)) {
+                if (intent.getBooleanExtra(EXTRA_RETRY_STARTUP, false)) startPythonNode();
                 appForeground = intent.getBooleanExtra(BackgroundAlertController.EXTRA_APP_FOREGROUND, true);
                 backgroundAlerts.setAppForeground(appForeground);
                 refreshLocationPermission();
@@ -188,6 +212,10 @@ public final class RetiumNodeService extends Service {
     }
 
     private void stopControllersAndLocks() {
+        if (bluetoothTransport != null) {
+            bluetoothTransport.close();
+            bluetoothTransport = null;
+        }
         if (backgroundAlerts != null) {
             backgroundAlerts.stop();
             backgroundAlerts = null;
@@ -218,15 +246,15 @@ public final class RetiumNodeService extends Service {
         if (activities != null) {
             for (ActivityManager.AppTask task : activities.getAppTasks()) task.finishAndRemoveTask();
         }
-        new Thread(() -> {
+        NODE_WORKER.execute(() -> {
             try {
-                Python.getInstance().getModule("mobile_main").callAttr("stop");
+                if (Python.isStarted()) Python.getInstance().getModule("mobile_main").callAttr("stop");
             } catch (Exception error) {
                 Log.w("ReticomShutdown", "Node shutdown did not complete gracefully", error);
             } finally {
                 main.post(finishProcess);
             }
-        }, "reticom-shutdown").start();
+        });
     }
 
     private void acquireNetworkLocks() {

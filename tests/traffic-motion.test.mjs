@@ -103,6 +103,35 @@ test("reduced motion returns reported positions without prediction or smoothing"
   assert.equal(result.data.features[0].properties.display_estimated, false);
 });
 
+test("transit uses vehicle velocity or consecutive GPS fixes and holds stale or stopped reports", () => {
+  const bus = (time, x, props = {}) => data(feature({position_time: time, heading: null, speed_knots: null, kind: "bus", ...props}, [x, 0]));
+  const model = new TrafficMotion("transit");
+  model.sample(bus(1000, 0), 1000);
+  const second = bus(1010, .001);
+  model.sample(second, 1010);
+  close(position(model.sample(second, 1015))[0], .0015);
+  close(position(model.sample(second, 1050))[0], .0022);
+  for (const props of [{speed_knots: 0}, {feed_timestamp: true}, {speed_knots: 300}]) {
+    const frame = new TrafficMotion("transit").sample(bus(1000, 0, {course: 90, speed_knots: 10, ...props}), 1005);
+    assert.deepEqual(position(frame), [0, 0]);
+    assert.equal(frame.active, false);
+  }
+  const report = bus(1000, 0, {course: 90, speed_knots: 10});
+  assert.ok(position(new TrafficMotion("transit").sample(report, 1005))[0] > 0);
+  assert.deepEqual(position(new TrafficMotion("transit").sample(report, 1030)), [0, 0]);
+});
+
+test("trip timing animation turns at route vertices, stops at arrival and respects reduced motion", () => {
+  const model = new TrafficMotion("transit");
+  const trip = data(feature({estimated: true, motion_path: [[0,0,0], [5,.001,0], [10,.001,.001]]}));
+  assert.equal(model.sample(trip, 1000).active, true);
+  const halfway = position(model.sample(trip, 1007.5));
+  close(halfway[0], .001); close(halfway[1], .0005);
+  const held = model.sample(trip, 1020);
+  close(position(held)[1], .001); assert.equal(held.active, false);
+  assert.deepEqual(position(model.sample(trip, 1008, false)), [0, 0]);
+});
+
 test("animation is frame-limited and stops when hidden, idle or destroyed", () => {
   let callback, paints = 0, visible = true, active = true, cancelled = 0;
   const animator = createTrafficAnimator({paint: () => { paints++; return active; }, visible: () => visible,
@@ -121,7 +150,7 @@ test("traffic popup explicitly identifies estimated or held positions", () => {
   assert.match(html, /Estimate held/); assert.match(html, /30 seconds beyond report/);
 });
 
-test("map integration animates without new fetches, and detaching cancels its frame", async () => {
+for (const pack of ["flights", "transit"]) test(`${pack} map integration animates without new fetches, and detaching cancels its frame`, async () => {
   const originalRequest = globalThis.requestAnimationFrame, originalCancel = globalThis.cancelAnimationFrame, originalNow = Date.now;
   let frame = null, clock = 1000000;
   globalThis.requestAnimationFrame = callback => { frame = callback; return 1; };
@@ -135,19 +164,20 @@ test("map integration animates without new fetches, and detaching cancels its fr
     on: (name, fn) => events.set(name, fn), off: name => events.delete(name),
     jumpTo: () => assert.fail("Animation must not move the map"), fitBounds: () => assert.fail("Animation must not reframe the map")};
   let controller;
-  const report = feature();
+  const report = feature({traffic_pack: pack, kind: pack === "transit" ? "bus" : "aircraft", speed_knots: 20, observed_at: 1000});
   try {
     controller = createIntelPacks({fetchImpl: async url => { requests.push(url); return {ok: true, json: async () => url === "/api/intel-packs"
-      ? {packs: [{id: "flights", configured: true, enabled: true}], settings: {enabled: ["flights"]}}
+      ? {packs: [{id: pack, configured: true, enabled: true}], settings: {enabled: [pack]}}
       : {...data(report), status: "fresh"}}; }});
     await controller.ready; controller.attachMap(map);
     await new Promise(resolve => setTimeout(resolve, 30));
     const count = requests.length;
     assert.ok(frame);
     clock += 500; frame(0);
-    const first = sources.get("public-intel-flights").data.features[0].geometry.coordinates[0];
+    const source = sources.get(`public-intel-${pack}`);
+    const first = source.data.features[0].geometry.coordinates[0];
     clock += 500; frame(500);
-    assert.ok(sources.get("public-intel-flights").data.features[0].geometry.coordinates[0] > first);
+    assert.ok(source.data.features[0].geometry.coordinates[0] > first);
     assert.equal(requests.length, count);
     assert.deepEqual(report.geometry.coordinates, [0, 0]);
     events.get("remove")(); assert.equal(frame, null);

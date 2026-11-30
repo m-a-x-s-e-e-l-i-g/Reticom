@@ -1,26 +1,27 @@
 import {connectivityState} from "./connectivity.js?v=20260905-1";
 import {isHardwarePttKeyboardEvent} from "./ptt-input.js?v=20260916-1";
-import {commsPositionEvent} from "./comms-only.js?v=20261125-1";
+import {locateForTransmission} from "./comms-only.js?v=20261130-1";
 import {createCommandWorkspace} from "./command-workspace.js?v=20260908-2";
 let commandCanvas = null;
-import {calculateDeviceRoute, initOfflineRoutingSettings, ROUTING_MODE_KEY} from "./offline-routing.js?v=20261126-1";
+import {calculateDeviceRoute, initOfflineRoutingSettings, ROUTING_MODE_KEY} from "./offline-routing.js?v=20261130-1";
 const offlineRoutingSettings = initOfflineRoutingSettings();
 import {hikingMapStyle, recenterOnFix, roadAndPathLayers, preferredMapStyle, nextMapStyle, satelliteWithTrails, MAP_STYLES, updateMapStyleControl, HIKING_RELIEF} from "./outdoor-map.js?v=20261125-2";
-import {createIntelPacks} from "./intel-packs.js?v=20261127-1";
+import {createIntelPacks} from "./intel-packs.js?v=20261130-9";
 import {createSharedNavigation, navigationSharePayload} from "./shared-navigation.js?v=20261126-1";
-import {HeadingTracker, HeadingOverlay, HeadingConnection} from "./live-heading.js?v=20260905-2";
+import {HeadingTracker, HeadingOverlay, HeadingConnection} from "./live-heading.js?v=20261130-1";
 import {reportDraft, reportComposerHtml} from "./map-reports.js?v=20261127-1";
 import {reportProperties} from "./marker-catalog.js?v=20261127-1";
 import {drawingFeatures, validDrawingArea, addDrawingDecorationLayers, drawingReviewHtml} from "./map-drawings.js?v=20260905-2";
 import {teamApiUrl, teamPageUrl} from "./command-teams.js?v=20260908-2";
 import {initContinuitySettings} from "./continuity-settings.js?v=20260905-1";
 import {initMembershipSettings, membershipRequestLabel} from "./membership-settings.js?v=20261125-1";
-import {displayPositionSeries, distanceMeters, locationTime, MAX_AUTOMATIC_ACCURACY_METERS} from "./location-filter.js?v=20261125-1";
+import {displayPositionSeries, distanceMeters, locationTime, positionUpdateLabel, MAX_AUTOMATIC_ACCURACY_METERS} from "./location-filter.js?v=20261130-1";
 import {nextWaypointLabel, numberedWaypointSequence, withDisplayWaypointLabels} from "./map-labels.js?v=20261126-2";
 import {formatMapBytes, packProgress, tileCountForBounds} from "./map-offline.js?v=20260903-1";
 import {mapMessageReadStorageKey, mapOverlayMessages, parseReadMessageIds, shouldDismissMapMessage} from "./map-message-read.js?v=20260903-2";
 import {captureMapCamera, hasAddedMapMarker, mapMarkerIds, restoreMapCamera, shouldInitiallyFrameMap} from "./map-view.js?v=20260903-3";
 import {mapLocationInfo} from "./map-location-info.js?v=20261125-1";
+import {initMapSearch} from "./map-search.js?v=20261130-2";
 import {latestOperatorMapTarget, mapTargetCapabilities} from "./map-target.js?v=20260903-1";
 import {compassCardinal, compassTargetIndicator, compassTicks, normalizeHeading} from "./compass-tape.js?v=20260903-2";
 import {bearingRayEndPixel, bearingRayFeature} from "./bearing-ray.js?v=20260903-1";
@@ -47,7 +48,13 @@ import {
 const $ = (id) => document.getElementById(id);
 const apiUrl = (url) => teamApiUrl(url, location.href);
 const fetch = (url, options) => globalThis.fetch(apiUrl(url), options);
-const intelPacks = createIntelPacks({button: $("intelPacksToggle"), panel: $("intelPacksPanel"), fetchImpl: fetch, getMapStyle: () => mapStyleMode, setMapStyle: mode => toggleMapStyle(mode)});
+const nativeComms = typeof window.RetiumAndroid?.setCommsOnly === "function" ? window.RetiumAndroid : null;
+let commsOnly = nativeComms?.isCommsOnly() === true;
+const intelPacks = createIntelPacks({paused: commsOnly, button: $("intelPacksToggle"), panel: $("intelPacksPanel"), sources: $("layerDataSources"), openSources() {
+  if ($("userSettingsPanel").classList.contains("hidden")) $("userSettingsToggle").click();
+  $("layerDataSources").open = true;
+  $("layerDataSources").querySelector("summary").focus();
+}, fetchImpl: fetch, getMapStyle: () => mapStyleMode, setMapStyle: mode => toggleMapStyle(mode)});
 let commandWorkspace = false;
 const commandDisplay = () => commandWorkspace || role === "gateway";
 const selectedCommandTeam = new URL(location.href).searchParams.get("team") || "default";
@@ -57,6 +64,7 @@ let role = null;
 let qrStream = null;
 let qrScanTimer = null;
 let operationalMap = null;
+let overviewMap = null;
 let mapReady = null;
 let lastFieldMapSignature = "";
 let commandMapHasFramedData = false;
@@ -79,6 +87,7 @@ let selectedUserIcon = "dot";
 let selectedUserColor = "moss";
 let fieldMap = null;
 let fieldMapReady = null;
+let startingFieldMap = null;
 let mapMarkerClass = null;
 let mapPopupClass = null;
 const waypointMarkersByMap = new WeakMap();
@@ -154,8 +163,8 @@ let localMapWatchId = null;
 let localMapPosition = null;
 let localMapPositionHasCentered = false;
 const nativeLocation = typeof window.RetiumAndroid?.setLocationDemand === "function" ? window.RetiumAndroid : null;
-const nativeComms = typeof window.RetiumAndroid?.setCommsOnly === "function" ? window.RetiumAndroid : null;
-let commsOnly = nativeComms?.isCommsOnly() === true;
+let commsSession = 0;
+let pageBeforeComms = null;
 const commsLivePositions = new Map();
 let nativeLocationJoined = false;
 let nativeLocateRequest = null;
@@ -199,6 +208,7 @@ const MAPLIBRE_URL = "/vendor/maplibre-gl/maplibre-gl.mjs?v=6.6.0";
 const MAP_START_TIMEOUT_MS = 8000;
 const MGRS_URL = "/vendor/geographiclib-mgrs/index.mjs?v=1.0.5";
 const OFFLINE_VECTOR_TILE_URL = `${location.origin}/api/map/tiles/{z}/{x}/{y}.pbf`;
+const OFFLINE_VECTOR_MAX_ZOOM = 14;
 const OFFLINE_GLYPH_URL = `${location.origin}/api/map/fonts/{fontstack}/{range}.pbf`;
 const SATELLITE_TILE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 const OPERATOR_GLYPHS = {
@@ -367,7 +377,7 @@ function mapStyleDefinition(mode = mapStyleMode) {
           type: "vector",
           tiles: [OFFLINE_VECTOR_TILE_URL],
           minzoom: 0,
-          maxzoom: 14,
+          maxzoom: OFFLINE_VECTOR_MAX_ZOOM,
           attribution: "OpenFreeMap © OpenMapTiles · Data © OpenStreetMap contributors",
         },
       },
@@ -1063,7 +1073,7 @@ function handleLiveVoiceMessage(message) {
     if (pending) {
       clearTimeout(pending.expiry);
       commsLivePositions.delete(frame.stream_id);
-      if (!frame.canceled) void sendCommsPosition(pending.fix, pending.destination);
+      if (!frame.canceled) void sendCommsPosition(pending.destination, pending.session);
     }
   } else if (frame.type === "live.error" && (!frame.stream_id || frame.stream_id === pttLiveStreamId)) {
     pttLiveFailed = true;
@@ -1239,6 +1249,7 @@ function updateFieldCompassMapTargets(origin, locations, contactFeatures) {
 }
 
 function renderFieldCompass(value, native = false) {
+  if (commsOnly) return;
   const heading = normalizeHeading(value);
   if (heading === null) return;
   if (native) {
@@ -1307,8 +1318,14 @@ function browserCompassHeading(event) {
   renderFieldCompass(heading);
 }
 
-window.addEventListener("deviceorientationabsolute", browserCompassHeading);
-window.addEventListener("deviceorientation", browserCompassHeading);
+function syncCompassMode() {
+  pointingConnection.setPaused(commsOnly);
+  for (const type of ["deviceorientationabsolute", "deviceorientation"]) {
+    if (commsOnly) window.removeEventListener(type, browserCompassHeading);
+    else window.addEventListener(type, browserCompassHeading);
+  }
+}
+syncCompassMode();
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>'"]/g, (char) => ({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;",'"':"&quot;"})[char]);
@@ -1354,6 +1371,12 @@ $("networkToggle").addEventListener("click", (event) => {
   if (opening) $("closeConnectivity").focus();
 });
 $("closeConnectivity").addEventListener("click", () => { closeConnectivity(); $("networkToggle").focus(); });
+if (window.RetiumAndroid?.openBluetoothFallback) {
+  document.querySelectorAll("[data-bluetooth-fallback]").forEach((button) => {
+    button.classList.remove("hidden");
+    button.addEventListener("click", () => window.RetiumAndroid.openBluetoothFallback());
+  });
+}
 document.addEventListener("click", (event) => {
   if (!$("connectivityPanel").contains(event.target) && !$("networkToggle").contains(event.target)) closeConnectivity();
 });
@@ -1519,7 +1542,7 @@ function primeRecentVoiceTranscripts(events) {
 }
 
 async function requestVoiceTranscript(clipId, start = false, attempt = 0) {
-  if (!clipId || voiceTranscriptRequests.has(clipId)) return;
+  if (!clipId || (commsOnly && !start) || voiceTranscriptRequests.has(clipId)) return;
   voiceTranscriptRequests.add(clipId);
   if (start || voiceTranscriptCache.get(clipId)?.status === "processing") {
     updateTranscriptDisplays(clipId, {status: "processing", clip_id: clipId});
@@ -1894,6 +1917,12 @@ function aiReportLabel(id) {
   return `AI · ${report.reason || report.state}`;
 }
 
+function feedSummary(event) {
+  const type = ({"chat.message": "Message", "ptt.broadcast": "Voice", "private.message": "Private message", "private.ptt": "Private voice"})[event.type] || intelEventType(event).replace(".", " ");
+  return `<summary><strong><b class="operator-glyph" style="color:${operatorColor(event.color)}">${operatorGlyph(event.icon)}</b> ${escapeHtml(event.callsign)}</strong>
+          <span>${escapeHtml(type)}</span><time>${timeLabel(event.network.received_at)}</time></summary>`;
+}
+
 function renderTimeline(events) {
   const visibleEvents = intelEvents(events);
   const expandedProofs = new Set([...$("timeline").querySelectorAll(".event-proof[open]")].map(item => item.dataset.eventId));
@@ -1905,10 +1934,12 @@ function renderTimeline(events) {
   $("timeline").className = "timeline-list";
   $("timeline").innerHTML = visibleEvents.map((event) => `
     <article class="event verified">
-      <div class="event-head"><span><b class="operator-glyph" style="color:${operatorColor(event.color)}">${operatorGlyph(event.icon)}</b> ${escapeHtml(event.callsign)} · ${escapeHtml(intelEventType(event))}</span><div class="event-head-actions"><time>${timeLabel(event.network.received_at)}</time>${ownMessageRemoveButton(event)}</div></div>
+      <details class="event-proof feed-proof" data-event-id="${escapeHtml(event.id)}" ${expandedProofs.has(event.id) ? "open" : ""}>
+        ${feedSummary(event)}
+        <div class="feed-proof-body"><small>Verified · ${shortHash(event.network.sender_hash)}<br>Packet ${shortHash(event.network.packet_hash || "", 8)} · ${escapeHtml(event.network.interface || "Reticulum")}</small>${ownMessageRemoveButton(event)}</div>
+      </details>
       <div class="event-body">${eventDescription(event)}</div>
       <div class="event-meta" data-ai-report-id="${escapeHtml(event.id)}">${escapeHtml(aiReportLabel(event.id))}</div>
-      <details class="event-proof" data-event-id="${escapeHtml(event.id)}" ${expandedProofs.has(event.id) ? "open" : ""}><summary>Verified · details</summary><div class="event-meta">✓ SIGNATURE · ${shortHash(event.network.sender_hash)}<br>PKT ${shortHash(event.network.packet_hash || "", 8)} · ${escapeHtml(event.network.interface || "Reticulum")}</div></details>
     </article>`).join("");
 }
 
@@ -1975,6 +2006,9 @@ function updateLocalMapPosition(position) {
     },
   };
   updateFieldLocationAccuracy();
+  if (fieldMapEditor && !fieldMapEditor.locationInfo.classList.contains("hidden")) {
+    renderMapLocationDistance(fieldMapEditor, position);
+  }
   if (fieldMap) {
     void renderFieldMap(fieldEvents, {preserveView: localMapPositionHasCentered});
     localMapPositionHasCentered = true;
@@ -2033,7 +2067,7 @@ function syncLocalMapPosition(joined) {
     syncNativeLocationDemand();
     return;
   }
-  if (!joined || !navigator.geolocation) {
+  if (!joined || commsOnly || !navigator.geolocation) {
     if (localMapWatchId !== null) navigator.geolocation?.clearWatch(localMapWatchId);
     localMapWatchId = null;
     localMapPosition = null;
@@ -2808,6 +2842,7 @@ async function renderMap(events, {preserveView = false} = {}) {
         properties: {
         id: event.id,
         kind: event.type === "position.updated" ? "operator" : "marker",
+        ...(event.type === "position.updated" ? {observedAt: locationTime(event)} : {}),
         label: event.type === "position.updated" ? `${operatorGlyph(event.icon)} ${event.callsign}` : event.display_label || event.label,
         color: operatorColor(event.color),
         mapKind: event.type === "marker.created" ? "marker" : "operator",
@@ -2857,10 +2892,12 @@ async function renderMap(events, {preserveView = false} = {}) {
 }
 
 async function ensureFieldMap() {
-  if (fieldMap) return fieldMap;
+  if (commsOnly) throw new Error("Map paused");
+  if (fieldMap) return fieldMapReady || fieldMap;
   if (fieldMapReady) return fieldMapReady;
   fieldMapReady = (async () => {
     const {Map: LibreMap, Marker, NavigationControl, Popup} = await import(MAPLIBRE_URL);
+    if (commsOnly) throw new Error("Map paused");
     mapMarkerClass = Marker;
     mapPopupClass = Popup;
     const createMap = (style) => new LibreMap({
@@ -2875,6 +2912,7 @@ async function ensureFieldMap() {
         locale: {"NavigationControl.ResetBearing": "North Up"},
       });
     const waitForMap = (candidate) => new Promise((resolve, reject) => {
+      startingFieldMap = candidate;
       let settled = false;
       const finish = (callback, value) => {
         if (settled) return;
@@ -2882,9 +2920,12 @@ async function ensureFieldMap() {
         clearTimeout(timeout);
         candidate.off("style.load", onStyleLoad);
         candidate.off("error", onError);
+        candidate.off("remove", onRemove);
+        startingFieldMap = null;
         callback(value);
       };
       const onStyleLoad = () => finish(resolve, candidate);
+      const onRemove = () => finish(reject, new Error("Map paused"));
       const onError = (event) => { if (event.sourceId !== HIKING_RELIEF) finish(reject, event.error || new Error("Basemap failed to load")); };
       const timeout = setTimeout(
         () => finish(reject, new Error("Basemap startup timed out")),
@@ -2892,11 +2933,13 @@ async function ensureFieldMap() {
       );
       candidate.on("style.load", onStyleLoad);
       candidate.on("error", onError);
+      candidate.on("remove", onRemove);
     });
     let map = createMap(mapStyleDefinition());
     try {
       await waitForMap(map);
     } catch (error) {
+      if (commsOnly) throw error;
       map.remove();
       const fallback = navigator.onLine && !MAP_STYLES.find(style => style.id === mapStyleMode)?.imagery ? "satellite" : "hiking";
       if (mapStyleMode === fallback) throw error;
@@ -3002,7 +3045,7 @@ async function renderFieldMap(events, {preserveView = localMapPositionHasCentere
     updateFieldCompassMapTargets(fieldBearingOrigin, locations, contacts);
     syncWaypointMarkers(map, locations);
     const mapSignature = [
-      ...locations.map((event) => `${event.id}:${event.lat}:${event.lon}:${event.display_label || event.label || event.callsign}:${JSON.stringify(reportProperties(event))}`),
+      ...locations.map((event) => `${event.id}:${event.lat}:${event.lon}:${event.type === "position.updated" ? locationTime(event) : ""}:${event.display_label || event.label || event.callsign}:${JSON.stringify(reportProperties(event))}`),
       ...drawings.map((event) => `${event.id}:${event.points.length}:${event.points[0]?.join(":")}:${event.points[event.points.length - 1]?.join(":")}`),
       ...contacts.features.map((feature) => `${feature.properties.id}:${feature.properties.kind}:${feature.geometry.coordinates.flat().join(":")}`),
     ].join("|");
@@ -3024,6 +3067,7 @@ async function renderFieldMap(events, {preserveView = localMapPositionHasCentere
             geometry: {type: "Point", coordinates: [event.lon, event.lat]},
             properties: {
             kind: event.type === "position.updated" ? "operator" : "marker",
+            ...(event.type === "position.updated" ? {observedAt: locationTime(event)} : {}),
             label: event.type === "position.updated" ? `${operatorGlyph(event.icon)} ${event.callsign}` : event.display_label || event.label,
             color: operatorColor(event.color),
             id: event.id,
@@ -3165,6 +3209,7 @@ function createMapEditor(map, {menuId, contextMenuId, paletteId, controlsId, tex
   editor.locationInfo.setAttribute("role", "dialog");
   editor.locationInfo.setAttribute("aria-label", "Location info");
   editor.locationInfo.innerHTML = `<header><strong>Location info</strong><button type="button" data-location-close aria-label="Close location info">×</button></header>
+    <p class="map-report-help" data-location-distance></p>
     <div class="map-coordinate-row"><label>GPS<input data-location-gps readonly></label><button type="button" class="secondary compact" data-location-copy="gps">Copy GPS</button></div>
     <div class="map-coordinate-row"><label>MGRS<input data-location-mgrs readonly></label><button type="button" class="secondary compact" data-location-copy="mgrs">Copy MGRS</button></div>
     <a data-location-maps target="${window.RetiumAndroid ? "_self" : "_blank"}" rel="noopener noreferrer">Open Google Maps ↗</a>`;
@@ -3457,6 +3502,23 @@ function openMapContextMenu(editor, x, y) {
   editor.contextMenu.querySelector('[role="menuitem"]').focus({preventScroll: true});
 }
 
+function renderMapLocationDistance(editor, position = cachedLocationPosition()) {
+  const commandPoint = editor.scope === "command" && localIdentityHash
+    ? commandEvents.find(event => event.type === "marker.created" && event.marker_type === "command-post"
+        && event.label === "Command position" && event.network?.sender_hash === localIdentityHash
+        && Number.isFinite(event.lon) && Number.isFinite(event.lat))
+    : null;
+  const origin = commandPoint ? [commandPoint.lon, commandPoint.lat]
+    : [position?.coords?.longitude, position?.coords?.latitude];
+  const point = editor.location;
+  const metres = point && origin.every(Number.isFinite) ? distanceMeters(origin, [point.lon, point.lat]) : NaN;
+  const source = commandPoint ? "From Command position" : "Straight-line distance";
+  const approximate = !commandPoint && position?.coords?.approximate ? "≈ " : "";
+  editor.locationInfo.querySelector("[data-location-distance]").textContent = Number.isFinite(metres)
+    ? `${source} · ${approximate}${formatNavigationDistance(metres).toLowerCase()}`
+    : "Distance unavailable · no current position";
+}
+
 async function openMapLocationInfo(editor) {
   const location = editor.location;
   const info = location && mapLocationInfo(location);
@@ -3471,6 +3533,7 @@ async function openMapLocationInfo(editor) {
   grid.placeholder = "Loading…";
   copyGrid.disabled = true;
   panel.querySelector("[data-location-maps]").href = info.mapsUrl;
+  renderMapLocationDistance(editor);
   panel.classList.remove("hidden");
   const canvas = editor.map.getCanvas();
   const point = editor.map.project([location.lon, location.lat]);
@@ -3802,6 +3865,7 @@ async function reportWaypointArrival(position) {
 
 let lastPublicRouteRequest = 0;
 async function requestCalculatedRoute(currentPoint) {
+  if (commsOnly) return;
   const navigation = waypointNavigation;
   if (!navigation || navigation.pinnedRoute || navigation.mode !== "route" || navigation.routeLoading) return;
   const url = calculatedRouteUrl(currentPoint, navigation.target, undefined, navigation.routeProfile || "driving");
@@ -3872,6 +3936,7 @@ function updateNavigationWaypoints(navigation, waypoints) {
 }
 
 function updateWaypointNavigation(position) {
+  if (commsOnly) return;
   if (!waypointNavigation) return;
   const currentPoint = [Number(position.coords.longitude), Number(position.coords.latitude)];
   const accuracy = Number(position.coords.accuracy);
@@ -4154,6 +4219,11 @@ function showMapFeaturePopup(map, Popup, feature, lngLat) {
       ? `${String(properties.markerType || kind).toUpperCase()} · LOCAL · QUEUED`
     : `${String(properties.markerType || kind).toUpperCase()} · SIGNED SOURCE`;
   content.append(title, meta);
+  if (kind === "operator") {
+    const position = document.createElement("p");
+    position.textContent = positionUpdateLabel(properties.observedAt);
+    content.append(position);
+  }
   const isMapReport = propertyFlag(properties.isMapReport);
   if (isMapReport) {
     if (propertyFlag(properties.reportUrgent)) {
@@ -4319,13 +4389,25 @@ function operatorStatusIcons(sender) {
       : icon("Incoming audio status unknown", `${speaker} M19 9a2 2 0 0 1-1 2c-.7.5-1 1-1 2m0 3h.01`),
     status?.location === "sharing" ? icon("Automatic location sharing active", pin, true)
       : status?.location === "off" ? icon("Automatic location sharing off", `${pin} M4 4l16 16`)
-      : status?.location === "transmit" ? icon("Location sharing on voice broadcasts when a fix is available", "M11 21s5-6 5-11a5 5 0 0 0-10 0c0 5 5 11 5 11Zm0-9a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm7-4a4 4 0 0 1 0 4m2-6a7 7 0 0 1 0 8", true)
+      : status?.location === "transmit" ? icon("Shares location with team messages and voice broadcasts when a fix is available", "M11 21s5-6 5-11a5 5 0 0 0-10 0c0 5 5 11 5 11Zm0-9a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm7-4a4 4 0 0 1 0 4m2-6a7 7 0 0 1 0 8", true)
       : icon("Location sharing status unknown", pin),
   ].join("");
 }
 
-function operatorHeading(operator, sender) {
-  return `<div class="operator-heading"><strong><b class="operator-glyph" style="color:${operatorColor(operator.color)}">${operatorGlyph(operator.icon)}</b> ${escapeHtml(operator.callsign)}</strong><div class="operator-status" data-operator-status="${escapeHtml(sender)}">${operatorStatusIcons(sender)}</div></div>`;
+function openRosterRows(list) {
+  return new Set([...list.querySelectorAll("[data-roster-peer][open]")].map(row => row.dataset.rosterPeer));
+}
+
+function operatorRow(operator, sender, expanded, action = "", position = "") {
+  const count = operator.event_count ?? operator.count;
+  return `<article class="operator roster-row"><details data-roster-peer="${escapeHtml(sender)}" ${expanded.has(sender) ? "open" : ""}>
+    <summary>
+      <b class="operator-glyph" style="color:${operatorColor(operator.color)}">${operatorGlyph(operator.icon)}</b>
+      <span class="roster-identity"><strong>${escapeHtml(operator.callsign)}</strong><small>Last seen ${timeLabel(operator.last_seen)}</small></span>
+      <span class="operator-status" data-operator-status="${escapeHtml(sender)}">${operatorStatusIcons(sender)}</span>
+    </summary>
+    <div class="roster-details">${position ? `<span>${position}</span>` : ""}<span>${count} verified event${count === 1 ? "" : "s"}</span><code>${escapeHtml(sender)}</code></div>
+  </details>${action}</article>`;
 }
 
 function setOperatorStatusSnapshot(snapshot) {
@@ -4363,9 +4445,10 @@ function renderOperators(operators, events) {
       .map((event) => [event.network?.sender_hash || event.callsign, event]),
   );
   $("operatorList").className = "operator-list";
-  $("operatorList").innerHTML = operators.map((operator) => {
+  const expanded = openRosterRows($("operatorList"));
+  $("operatorList").innerHTML = operators.map(operator => {
     const position = displayedPositions.get(operator.sender_hash);
-    return `<div class="operator">${operatorHeading(operator, operator.sender_hash)}<span>${position ? `${position.lat.toFixed(5)}, ${position.lon.toFixed(5)}` : "No reliable position"}</span><span>${timeLabel(operator.last_seen)} · ${operator.event_count} verified event${operator.event_count === 1 ? "" : "s"}</span><span>${shortHash(operator.sender_hash)}</span></div>`;
+    return operatorRow(operator, operator.sender_hash, expanded, "", position ? `${position.lat.toFixed(5)}, ${position.lon.toFixed(5)}` : "No reliable position");
   }).join("");
 }
 
@@ -4375,6 +4458,7 @@ function renderUser(user) {
   if (joinCallsign.value === currentUser.callsign && joinCallsign.value !== user.callsign) joinCallsign.value = user.callsign;
   currentUser = user;
   $("topbarCallsign").textContent = user.callsign;
+  $("settingsProfileName").textContent = user.callsign;
   $("userSettingsToggle").setAttribute("aria-label", `Open user settings for ${user.callsign}`);
 }
 
@@ -4463,7 +4547,7 @@ function renderTeam(team) {
     intelTeamAccess = access;
     void intelPacks.refresh({resetHostData: true});
   }
-  updateCommsMode(team.name);
+  updateCommsMode();
   if (teamOperational && (role === "gateway" || team.membership_status === "approved")) connectLiveVoice();
   else if (liveVoiceSocket) liveVoiceSocket.close(1000, "No active team");
   const activeTeam = commandDisplay() ? Boolean(team.created || team.joined) : Boolean(team.joined);
@@ -4699,22 +4783,68 @@ function ownMessageRemoveButton(event) {
   return `<button class="message-delete" data-message-id="${escapeHtml(event.id)}" aria-label="Remove team message">REMOVE</button>`;
 }
 
-function renderFieldFeed(events) {
-  const visibleEvents = intelEvents(events);
+const feedRowMarkup = new WeakMap();
+const feedBottomMargin = 40;
+let previousFeedHeight = 0;
+new ResizeObserver(([{target}]) => {
+  const height = target.clientHeight;
+  // Keep the latest message above the keyboard when it shortens the thread.
+  if (height && height < previousFeedHeight && target.scrollHeight - target.scrollTop - previousFeedHeight <= feedBottomMargin) {
+    target.scrollTop = target.scrollHeight;
+  }
+  previousFeedHeight = height;
+}).observe($("feedThread"));
+
+function renderFieldFeed(events, showLatest = false) {
+  const all = intelEvents(events);
+  const filter = $("fieldFeedFilter").value;
+  const visibleEvents = all.reverse().filter(event => {
+    if (filter === "all") return true;
+    if (["chat.message", "private.message"].includes(event.type)) return filter === "text";
+    if (["ptt.broadcast", "private.ptt"].includes(event.type)) return filter === "voice";
+    return filter === "other";
+  }).sort((a, b) => (a.network?.received_at || a.created_at || 0) - (b.network?.received_at || b.created_at || 0));
   $("feedCount").textContent = `${visibleEvents.length} event${visibleEvents.length === 1 ? "" : "s"}`;
+  const list = $("fieldFeedList");
+  const thread = $("feedThread");
+  const follow = showLatest || thread.scrollHeight - thread.scrollTop - thread.clientHeight <= feedBottomMargin;
+  const top = thread.getBoundingClientRect().top;
+  const anchor = !follow && thread.clientHeight ? [...list.children].find(row => row.getBoundingClientRect().bottom > top) : null;
+  const anchorY = anchor?.getBoundingClientRect().top;
+  list.classList.toggle("empty-copy", !visibleEvents.length);
   if (!visibleEvents.length) {
-    $("fieldFeedList").className = "field-feed-list empty-copy";
-    $("fieldFeedList").textContent = "No verified intel received yet.";
+    list.textContent = all.length ? "No events match this filter." : "No verified intel received yet.";
     return;
   }
-  $("fieldFeedList").className = "field-feed-list";
-  $("fieldFeedList").innerHTML = visibleEvents.map((event) => `
-    <article class="feed-event ${event.type.startsWith("private.") ? "private" : ""}">
-      <div class="feed-event-head"><span><b class="operator-glyph" style="color:${operatorColor(event.color)}">${operatorGlyph(event.icon)}</b> ${escapeHtml(event.callsign)}</span><time>${timeLabel(event.network.received_at)}</time>${ownMessageRemoveButton(event)}</div>
-      <strong>${escapeHtml(intelEventType(event).replace(".", " ").toUpperCase())}</strong>
+  const rows = new Map([...list.children].map(row => [row.dataset.feedId, row]));
+  if (!rows.size) list.replaceChildren();
+  let previous = null;
+  for (const event of visibleEvents) {
+    const row = rows.get(event.id) || document.createElement("article");
+    rows.delete(event.id);
+    row.dataset.feedId = event.id;
+    const conversation = ["chat.message", "ptt.broadcast", "private.message", "private.ptt"].includes(event.type);
+    row.className = `feed-event${conversation ? " conversation" : ""}${event.network.sender_hash === localIdentityHash ? " outgoing" : ""}${event.type.startsWith("private.") ? " private" : ""}`;
+    const markup = `<details class="feed-proof" data-event-id="${escapeHtml(event.id)}">
+        ${feedSummary(event)}
+        <div class="feed-proof-body">${event.network.queued ? "Queued for Reticulum" : `Verified · ${shortHash(event.network.sender_hash)}`}${ownMessageRemoveButton(event)}</div>
+      </details>
       <div class="feed-event-body">${eventDescription(event)}</div>
-      <small>${event.network?.queued ? "◷ LOCAL · QUEUED FOR RNS" : `✓ ${event.type.startsWith("private.") ? "PRIVATE · IDENTIFIED RNS LINK · " : ""}${shortHash(event.network.sender_hash)}`}</small>
-    </article>`).join("");
+      ${event.network.queued ? '<small class="queued-state">Queued</small>' : ""}
+    `;
+    if (feedRowMarkup.get(row) !== markup) {
+      const open = row.querySelector("details")?.open;
+      row.innerHTML = markup;
+      if (open) row.querySelector("details").open = true;
+      feedRowMarkup.set(row, markup);
+    }
+    const next = previous ? previous.nextElementSibling : list.firstElementChild;
+    if (row !== next) list.insertBefore(row, next);
+    previous = row;
+  }
+  for (const row of rows.values()) row.remove();
+  if (follow) thread.scrollTop = thread.scrollHeight;
+  else if (anchor?.isConnected) thread.scrollTop += anchor.getBoundingClientRect().top - anchorY;
 }
 
 function renderFieldOperators(events) {
@@ -4729,23 +4859,19 @@ function renderFieldOperators(events) {
   }
   fieldOperators = operators;
   const values = [...operators.entries()];
+  $("opsRosterCount").textContent = `${values.length} operator${values.length === 1 ? "" : "s"}`;
   if (!values.length) {
     $("opsOperatorList").className = "operator-list empty-copy";
     $("opsOperatorList").textContent = "No verified operators yet.";
     return;
   }
   $("opsOperatorList").className = "operator-list";
-  $("opsOperatorList").innerHTML = values.map(([sender, operator]) => `
-    <article class="operator ops-operator">
-      <div class="ops-operator-copy">
-        ${operatorHeading(operator, sender)}
-        <span>${timeLabel(operator.last_seen)} · ${operator.count} events</span>
-        <span>${shortHash(sender)}</span>
-      </div>
-      ${sender === localIdentityHash
-        ? `<span class="operator-self">THIS DEVICE</span>`
-        : `<button type="button" class="secondary compact operator-message ${activePrivatePeer?.hash === sender ? "selected" : ""}" data-private-peer="${escapeHtml(sender)}">MESSAGE</button>`}
-    </article>`).join("");
+  const expanded = openRosterRows($("opsOperatorList"));
+  $("opsOperatorList").innerHTML = values.map(([sender, operator]) => operatorRow(operator, sender, expanded,
+    sender === localIdentityHash
+      ? '<span class="operator-self">You</span>'
+      : `<button type="button" class="secondary compact operator-message ${activePrivatePeer?.hash === sender ? "selected" : ""}" data-private-peer="${escapeHtml(sender)}" aria-label="Message ${escapeHtml(operator.callsign)}">Message</button>`
+  )).join("");
 }
 
 function privateConversation(peerHash) {
@@ -4841,16 +4967,11 @@ async function refreshFeed() {
       return;
     }
     if (!response.ok) throw new Error(data.detail || "Feed sync failed");
-    if (commsOnly) {
-      connectivityProbe = {at: Date.now(), online: data.network?.online !== false, ms: data.network?.response_ms};
-      fieldQueuedEvents = Number(data.network?.queued || 0);
-      renderConnectivity();
-      queueIncomingAlerts([...(data.events || []), ...(data.private_events || [])], data.team?.joined_at);
-      return;
+    if (!commsOnly) {
+      if (data.team) renderTeam(data.team);
+      setOperatorStatusSnapshot(data.operator_status);
+      renderMissionSync(data.mission_sync);
     }
-    if (data.team) renderTeam(data.team);
-    setOperatorStatusSnapshot(data.operator_status);
-    renderMissionSync(data.mission_sync);
     fieldFeedOnline = data.network?.online !== false;
     fieldQueuedEvents = Number(data.network?.queued || 0);
     connectivityProbe = {at: Date.now(), online: fieldFeedOnline, ms: data.network?.response_ms};
@@ -4859,11 +4980,12 @@ async function refreshFeed() {
     privateMessages = Array.isArray(data.private_events) ? data.private_events : [];
     saveFieldEventCache(fieldTeamDestination, fieldEvents);
     const incomingEvents = combinedFieldFeedEvents();
-    primeRecentVoiceTranscripts(incomingEvents);
+    if (!commsOnly) primeRecentVoiceTranscripts(incomingEvents);
     queueIncomingAlerts(incomingEvents, data.team?.joined_at);
+    renderFieldFeed(incomingEvents);
+    if (commsOnly) return;
     renderLatestMessages(fieldEvents);
     renderFieldOperators(fieldEvents);
-    renderFieldFeed(incomingEvents);
     if (activePrivatePeer) renderPrivateChatMessages();
     if (commandDisplay()) renderJoinedCommand(fieldEvents);
     else renderFieldMap(fieldEvents);
@@ -4937,6 +5059,7 @@ async function refresh({pullFeed = true} = {}) {
     role = state.role;
     $("missionSyncPanel").classList.toggle("hidden", role !== "field" || !state.team.joined || state.team.hosted);
     localIdentityHash = state.network.identity || "";
+    $("fieldIdentity").textContent = localIdentityHash || "—";
     const mapMessageDestination = (role === "gateway" ? state.network.destination : state.team.destination) || "";
     if (mapMessageDestination !== readMapMessageDestination) loadReadMapMessages(mapMessageDestination);
     sharedNavigation.setContext(`${localIdentityHash}:${state.team.destination || ""}`);
@@ -4976,7 +5099,6 @@ async function refresh({pullFeed = true} = {}) {
       if (state.team.joined) queueIncomingAlerts(fieldEvents, state.team.joined_at);
       renderJoinedCommand(fieldEvents);
     } else {
-      $("fieldIdentity").textContent = state.network.identity;
       $("setupFieldIdentity").textContent = state.network.identity;
       renderNearby(state.nearby_teams || []);
       if (state.network.last_delivery) showDelivery(state.network.last_delivery);
@@ -5003,8 +5125,10 @@ async function refresh({pullFeed = true} = {}) {
     if (!commsOnly && (state.team.created || state.team.joined)) void sharedNavigation.refresh();
     if (pullFeed && role === "field" && state.team.joined) refreshFeed();
     if (role === "field" && state.team.joined && activePrivatePeer) refreshPrivateChat();
+    return true;
   } catch (error) {
     setNetwork(null);
+    return false;
   }
 }
 
@@ -5071,8 +5195,7 @@ function updateOfflineMapEstimate() {
     button.disabled = true;
     return;
   }
-  const maxZoom = Number($("offlineMapDetail").value || 14);
-  const tiles = tileCountForBounds(bounds, maxZoom, offlineMapMaxTiles);
+  const tiles = tileCountForBounds(bounds, OFFLINE_VECTOR_MAX_ZOOM, offlineMapMaxTiles);
   if (!tiles || tiles > offlineMapMaxTiles) {
     estimate.classList.add("error");
     estimate.textContent = `Area too large · zoom in before downloading`;
@@ -5105,7 +5228,14 @@ function renderOfflineMaps(data) {
       const progress = packProgress(pack) / 100;
       const failed = pack.status === "error";
       const detail = failed && pack.error ? ` title="${escapeHtml(pack.error)}"` : "";
-      return `<div class="offline-map-pack${failed ? " failed" : ""}"${detail}><div><strong>${escapeHtml(pack.name)}</strong><span>${offlineMapStatus(pack)}</span></div><button type="button" data-delete-offline-map="${escapeHtml(pack.id)}" data-confirm="false" ${pack.status === "downloading" ? "disabled" : ""}>DELETE</button>${pack.status === "downloading" || pack.status === "queued" ? `<div class="offline-map-progress"><i style="--progress:${progress}"></i></div>` : ""}</div>`;
+      const busy = pack.status === "downloading" || pack.status === "queued";
+      const id = escapeHtml(pack.id);
+      const upgrade = !busy && (failed || pack.max_zoom < OFFLINE_VECTOR_MAX_ZOOM)
+        ? `<button type="button" data-upgrade-offline-map="${id}">${failed ? "Retry download" : "Add missing detail"}</button>` : "";
+      return `<div class="offline-map-pack${failed ? " failed" : ""}"${detail}>
+        <div><strong>${escapeHtml(pack.name)}</strong><span>${offlineMapStatus(pack)}</span></div>
+        <div>${upgrade}<button type="button" data-delete-offline-map="${id}" data-confirm="false" ${busy ? "disabled" : ""}>DELETE</button></div>
+        ${busy ? `<div class="offline-map-progress"><i style="--progress:${progress}"></i></div>` : ""}</div>`;
     }).join("");
   }
   const downloading = packs.some((pack) => pack.status === "downloading" || pack.status === "queued");
@@ -5273,15 +5403,15 @@ function applyQueuedFieldEvent(data) {
     },
   };
   fieldQueuedEvents = Number(data.delivery.queued || fieldQueuedEvents || 1);
-  if (commsOnly) return;
   fieldEvents = withDisplayWaypointLabels([
     event,
     ...fieldEvents.filter((existing) => existing.id !== event.id),
   ]);
   saveFieldEventCache(fieldTeamDestination, fieldEvents);
+  renderFieldFeed(combinedFieldFeedEvents());
+  if (commsOnly) return;
   renderLatestMessages(fieldEvents);
   renderFieldOperators(fieldEvents);
-  renderFieldFeed(combinedFieldFeedEvents());
   if (commandDisplay()) renderJoinedCommand(fieldEvents);
   else void renderFieldMap(fieldEvents, {preserveView: true});
 }
@@ -5309,9 +5439,25 @@ async function send(payload, button) {
   finally { button.disabled = false; }
 }
 
+function updateFeedComposer() {
+  const hasText = Boolean($("message").value.trim());
+  $("feedPttButton").hidden = hasText;
+  $("sendMessage").hidden = !hasText;
+}
+$("message").addEventListener("input", updateFeedComposer);
 $("sendMessage").addEventListener("click", async (event) => {
-  const message = $("message").value.trim(); if (!message) return toast("Enter a message", true);
-  const result = await send({type: "chat.message", message}, event.currentTarget); if (result) $("message").value = "";
+  const input = $("message"), draft = input.value;
+  if (!draft.trim()) return;
+  const destination = commsOnly ? fieldTeamDestination : null;
+  const session = commsSession;
+  const result = await send({type: "chat.message", message: draft.trim()}, event.currentTarget);
+  if (result) {
+    if (destination) void sendCommsPosition(destination, session);
+    if (input.value === draft) input.value = "";
+    updateFeedComposer();
+    $("feedThread").scrollTop = $("feedThread").scrollHeight;
+    if (result.delivery?.status !== "queued") void refreshFeed();
+  }
 });
 $("sendCommandMessage").addEventListener("click", async (event) => {
   const message = $("commandMessage").value.trim();
@@ -5376,6 +5522,12 @@ function transmitPosition(button) {
   button.disabled = true;
   button.setAttribute("aria-label", "Refreshing current location");
   const onFix = async position => {
+    if (commsOnly) {
+      button.disabled = false;
+      button.textContent = original;
+      button.setAttribute("aria-label", "Share current position");
+      return;
+    }
     // Explicit locate pans even when delivery is queued/offline. Suppress initial
     // auto-framing so a first manual fix cannot replace the user's chosen zoom.
     localMapPositionHasCentered = true;
@@ -5433,6 +5585,7 @@ function stopMovementSharing({announce = true, persist = true} = {}) {
 }
 
 async function sendMovementFix(position) {
+  if (commsOnly) return;
   updateLocalMapPosition(position);
   if (movementWatchId === null || movementSendPending) return;
   const point = [Number(position.coords.longitude.toFixed(6)), Number(position.coords.latitude.toFixed(6))];
@@ -5504,7 +5657,7 @@ function startMovementSharing({announce = true, persist = true} = {}) {
 }
 
 function syncAutomaticLocationSharing(joined) {
-  if (!joined) {
+  if (!joined || commsOnly) {
     stopMovementSharing({announce: false, persist: false});
     return;
   }
@@ -5543,7 +5696,7 @@ window.addEventListener("pagehide", () => {
 });
 document.addEventListener("visibilitychange", syncNativeLocationDemand);
 
-function updateCommsMode(teamName) {
+function updateCommsMode() {
   const button = $("commsOnlyToggle");
   const active = Boolean(nativeComms && role === "field" && teamOperational && commsOnly);
   button.classList.toggle("hidden", !nativeComms || commandDisplay() || role !== "field" || (!teamOperational && !commsOnly));
@@ -5551,22 +5704,46 @@ function updateCommsMode(teamName) {
   button.title = commsOnly ? "Back to full Field" : "Enter comms-only mode";
   button.disabled = Boolean(pttStarting || pttRecorder || pttFinishing);
   document.body.classList.toggle("field-comms-only", active);
-  $("fieldRadioPage").classList.toggle("hidden", !active);
-  if (teamName !== undefined) $("fieldRadioTeam").textContent = teamName || "Joined team";
+  if (active && pageBeforeComms === null) {
+    for (const id of ["intelPacksToggle", "userSettingsToggle", "adminSettingsToggle"]) {
+      if ($(id).getAttribute("aria-expanded") === "true") $(id).click();
+    }
+    pageBeforeComms = document.querySelector('[data-field-page][aria-current="page"]')?.dataset.fieldPage || "map";
+    if (pageBeforeComms !== "feed") setFieldPage("feed");
+  } else if (!active && pageBeforeComms !== null) {
+    if (pageBeforeComms !== "feed") setFieldPage(pageBeforeComms);
+    pageBeforeComms = null;
+  }
   publishOperatorStatus();
 }
 
 $("commsOnlyToggle").addEventListener("click", () => {
   if (!nativeComms || pttStarting || pttRecorder || pttFinishing) return;
   commsOnly = !commsOnly;
+  commsSession++;
   nativeComms.setCommsOnly(commsOnly);
-  if (commsOnly) pointingSample = null;
-  pointingConnection.tick();
+  if (commsOnly) {
+    pointingSample = null;
+    waypointNavigation?.routeAbortController?.abort();
+    stopMovementSharing({announce: false, persist: false});
+  }
+  syncCompassMode();
+  intelPacks.setPaused(commsOnly);
   updateCommsMode();
+  if (commsOnly) startingFieldMap?.remove();
   if (fieldMap) {
-    if (commsOnly) fieldMap.stop();
-    else fieldMap.resize();
     intelPacks.setMapPaused(fieldMap, commsOnly);
+    if (commsOnly) {
+      fieldMap.stop();
+      fieldMap.setStyle(null);
+      lastFieldMapSignature = "";
+    } else {
+      fieldMap.resize();
+      fieldMapReady = replaceMapStyle(fieldMap, map => {
+        if (!commsOnly && !map.getSource("field-events")) addFieldMapLayers(map);
+      }).then(() => fieldMap);
+      void renderFieldMap(fieldEvents, {preserveView: true});
+    }
   }
   syncNativeLocationDemand();
   void refresh();
@@ -5577,11 +5754,14 @@ function cachedCommsFix() {
   catch { return null; }
 }
 
-async function sendCommsPosition(fix, destination) {
-  const event = commsPositionEvent(fix);
-  if (!event || !destination || destination !== fieldTeamDestination || !teamOperational) return;
+async function sendCommsPosition(destination, session) {
+  const current = () => commsOnly && session === commsSession && destination && destination === fieldTeamDestination && teamOperational;
+  if (!current()) return;
+  const event = await locateForTransmission(cachedCommsFix(), navigator.geolocation, nativeLocation?.hasLocationPermission() !== false);
+  if (!current()) return;
+  if (!event) return toast("Message sent without location · no recent fix available");
   try { await postJson("/api/send", event); }
-  catch (error) { toast(`Voice sent · location update failed: ${error.message}`, true); }
+  catch (error) { toast(`Location update failed: ${error.message}`, true); }
 }
 
 function setPttState(state) {
@@ -5596,13 +5776,16 @@ function setPttState(state) {
     button.querySelector("b").textContent = state === "live" ? "LIVE · RELEASE TO END" : state === "cutting" ? "RELEASE TO CUT" : state === "recording" ? "RELEASE TO SEND" : state === "canceling" ? "RELEASE TO DISCARD" : state === "sending" ? "SENDING OVER RNS…" : idleLabel;
     hint.textContent = state === "live" ? "ENCRYPTED RNS CHANNEL · SWIPE TO CUT" : state === "cutting" ? "ALREADY SENT AUDIO CANNOT BE UNDONE" : state === "recording" ? "SWIPE LEFT OR UP TO CANCEL" : state === "canceling" ? "RECORDING WILL NOT BE SENT" : state === "sending" ? "AUTHENTICATED RETICULUM LINK" : button.dataset.idleHint;
   });
+  const voice = $("feedPttButton");
+  const feedback = state === "idle" ? "" : `${voice.querySelector("b").textContent} · ${voice.querySelector("small").textContent}`;
+  if ($("feedVoiceState").textContent !== feedback) $("feedVoiceState").textContent = feedback;
   $("commsOnlyToggle").disabled = Boolean(pttStarting || pttRecorder || pttFinishing);
 }
 
 function publicPttButton() {
-  if (commsOnly && role === "field") return teamOperational && !$("radioPttButton").disabled ? $("radioPttButton") : null;
+  if (commsOnly && role === "field") return teamOperational && !$("feedPttButton").disabled ? $("feedPttButton") : null;
   return [...document.querySelectorAll(".ptt-button:not([data-private-recipient])")]
-    .find((button) => button.id !== "radioPttButton" && !button.disabled) || null;
+    .find((button) => !button.disabled) || null;
 }
 
 function beginHardwarePtt() {
@@ -5750,8 +5933,8 @@ async function deliverPtt() {
   const shouldSend = pttShouldSend;
   const mimeType = (recorder?.mimeType || "audio/webm").split(";", 1)[0];
   const blob = new Blob(pttChunks, {type: mimeType});
-  const fix = commsOnly && shouldSend && !privateRecipient && blob.size ? cachedCommsFix() : null;
-  const locationDestination = fieldTeamDestination;
+  const locationDestination = commsOnly && shouldSend && !privateRecipient && blob.size ? fieldTeamDestination : null;
+  const session = commsSession;
   releasePttStream();
   pttRecorder = null;
   pttChunks = [];
@@ -5761,9 +5944,9 @@ async function deliverPtt() {
   if (mode === "live" && liveVoiceSocket?.readyState === WebSocket.OPEN && liveStreamId) {
     try {
       liveVoiceSocket.send(JSON.stringify({action: liveSucceeded && shouldSend ? "end" : "cancel", stream_id: liveStreamId}));
-      if (liveSucceeded && commsPositionEvent(fix)) {
+      if (liveSucceeded && locationDestination) {
         const expiry = setTimeout(() => commsLivePositions.delete(liveStreamId), 20_000);
-        commsLivePositions.set(liveStreamId, {fix, destination: locationDestination, expiry});
+        commsLivePositions.set(liveStreamId, {destination: locationDestination, session, expiry});
       }
     } catch {
       liveSucceeded = false;
@@ -5793,7 +5976,7 @@ async function deliverPtt() {
     if (!privateRecipient) {
       applyQueuedFieldEvent(data);
       showDelivery(data.delivery);
-      if (fix) void sendCommsPosition(fix, locationDestination);
+      if (locationDestination) void sendCommsPosition(locationDestination, session);
     }
     toast(privateRecipient
       ? "Private voice accepted by Command mailbox"
@@ -5840,12 +6023,12 @@ document.querySelectorAll(".ptt-button").forEach((button) => {
   button.addEventListener("contextmenu", (event) => event.preventDefault());
 });
 
-$("radioPttButton").addEventListener("keydown", event => {
+$("feedPttButton").addEventListener("keydown", event => {
   if (event.key !== " " && event.key !== "Enter") return;
   event.preventDefault();
   if (!event.repeat) beginHardwarePtt();
 });
-$("radioPttButton").addEventListener("keyup", event => {
+$("feedPttButton").addEventListener("keyup", event => {
   if (event.key !== " " && event.key !== "Enter") return;
   event.preventDefault();
   endHardwarePtt();
@@ -5952,11 +6135,13 @@ document.addEventListener("pointerup", automaticallyArmIncomingAlerts, true);
 document.addEventListener("keydown", automaticallyArmIncomingAlerts, true);
 
 function setFieldPage(page) {
+  if (page !== "map") mapSearch.close();
   closeMapRadial(fieldMapEditor);
   if (page !== "map" && fieldMapEditor?.drawMode) stopMapDrawing(fieldMapEditor);
   $("fieldMapPage").classList.toggle("hidden", page !== "map");
   $("fieldFeedPage").classList.toggle("hidden", page !== "feed");
   $("fieldOpsPage").classList.toggle("hidden", page !== "ops");
+  if (page === "feed") $("feedThread").scrollTop = $("feedThread").scrollHeight;
   document.querySelectorAll("[data-field-page]").forEach((item) => {
     if (item.dataset.fieldPage === page) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
@@ -5969,6 +6154,10 @@ document.querySelectorAll("[data-field-page]").forEach((button) => {
   button.addEventListener("click", () => setFieldPage(button.dataset.fieldPage));
 });
 
+$("fieldTasksModule").addEventListener("toggle", event => {
+  if (commsOnly && event.currentTarget.open) void refreshTasks();
+});
+$("fieldFeedFilter").addEventListener("change", () => renderFieldFeed(combinedFieldFeedEvents(), true));
 $("opsOperatorList").addEventListener("click", (event) => {
   const button = event.target.closest("[data-private-peer]");
   if (button) openPrivateChat(button.dataset.privatePeer);
@@ -6343,8 +6532,6 @@ document.querySelectorAll("[data-open-admin-settings]").forEach(button => {
   button.addEventListener("click", () => $("adminSettingsToggle").click());
 });
 
-$("offlineMapDetail").addEventListener("change", updateOfflineMapEstimate);
-
 $("downloadOfflineMap").addEventListener("click", async (event) => {
   const button = event.currentTarget;
   const bounds = visibleOfflineBounds();
@@ -6352,7 +6539,7 @@ $("downloadOfflineMap").addEventListener("click", async (event) => {
   button.disabled = true;
   button.textContent = "STARTING DOWNLOAD…";
   try {
-    const data = await postJson("/api/offline-maps", {bounds, max_zoom: Number($("offlineMapDetail").value || 14)});
+    const data = await postJson("/api/offline-maps", {bounds});
     toast(`Downloading ${data.pack.tile_count} map tiles · keep Reticom open`);
     await refreshOfflineMaps();
   } catch (error) {
@@ -6364,6 +6551,18 @@ $("downloadOfflineMap").addEventListener("click", async (event) => {
 });
 
 $("offlineMapList").addEventListener("click", async (event) => {
+  const upgrade = event.target.closest("[data-upgrade-offline-map]");
+  if (upgrade) {
+    upgrade.disabled = true;
+    try {
+      await postJson(`/api/offline-maps/${encodeURIComponent(upgrade.dataset.upgradeOfflineMap)}/detail`, {});
+      await refreshOfflineMaps();
+    } catch (error) {
+      toast(error.message, true);
+      upgrade.disabled = false;
+    }
+    return;
+  }
   const button = event.target.closest("[data-delete-offline-map]");
   if (!button) return;
   if (button.dataset.confirm !== "true") {
@@ -6761,14 +6960,20 @@ $("commandTeamsList").addEventListener("submit", async (event) => {
 });
 
 async function initializeWorkspace() {
-  try { if (await loadCommandTeams(true)) return; } catch { /* Normal state check reports connection errors. */ }
+  const nativeStartup = window.RetiumAndroid?.finishWorkspaceStartup;
+  if (!nativeStartup) {
+    try { if (await loadCommandTeams(true)) return; } catch { /* Normal state check reports connection errors. */ }
+  }
   void refreshWorkspaceMembership();
   if (commandWorkspace && commandAllTeams) {
     document.body.classList.add("all-teams-mode");
     $("roleLabel").textContent = "COMMAND";
     $("networkToggle").classList.add("hidden");
-    const {startAllTeamsView} = await import("./all-teams-view.js?v=20261127-1");
-    await startAllTeamsView({mapStyle: mapStyleDefinition, initialStyle: mapStyleMode, setStyle: toggleMapStyle, onMapReady: (map, Popup) => intelPacks.attachMap(map, {Popup})});
+    const {startAllTeamsView} = await import("./all-teams-view.js?v=20261130-2");
+    await startAllTeamsView({mapStyle: mapStyleDefinition, initialStyle: mapStyleMode, setStyle: toggleMapStyle, onMapReady: (map, Popup) => {
+      overviewMap = map;
+      intelPacks.attachMap(map, {Popup});
+    }});
     return;
   }
   if (commandWorkspace && commandOverview) {
@@ -6781,11 +6986,41 @@ async function initializeWorkspace() {
     $("networkToggle").classList.add("hidden");
     return;
   }
-  await refresh();
+  window.RetiumAndroid?.workspaceStartupStage?.("team");
+  const ready = await refresh();
   connectLiveStream();
+  if (nativeStartup) {
+    if (ready && fieldMapReady) {
+      window.RetiumAndroid.workspaceStartupStage?.("map");
+      // Give a fast basemap time to appear, while letting Field open on a slow or offline connection.
+      await Promise.race([fieldMapReady.catch(() => {}), new Promise(resolve => setTimeout(resolve, 900))]);
+    }
+    window.RetiumAndroid.finishWorkspaceStartup(ready === true);
+  }
 }
 initContinuitySettings({apiUrl, escapeHtml, toast});
 const membershipSettings = initMembershipSettings({apiUrl, escapeHtml, toast, onChange: async () => { await refresh(); if (role === "field") await refreshFeed(); }});
+let placePopup;
+const mapSearch = initMapSearch($("mapSearch"), {
+  mobile: Boolean(window.RetiumAndroid),
+  fetch: globalThis.fetch.bind(globalThis),
+  loadMgrs: mgrsLibrary,
+  async showPlace(place, signal) {
+    const map = commandDisplay()
+      ? (commandAllTeams ? overviewMap : await ensureMap())
+      : await ensureFieldMap();
+    if (!map) throw new Error("The map is still loading.");
+    const {Popup} = await import(MAPLIBRE_URL);
+    if (signal.aborted) return;
+    if (map === fieldMap) localMapPositionHasCentered = true;
+    if (map === operationalMap) commandMapHasFramedData = true;
+    map.easeTo({center: place.coordinates, zoom: place.zoom,
+      duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 450}, {mapSearch: true});
+    placePopup?.remove();
+    placePopup = new Popup({className: "map-search-pin", focusAfterOpen: false, offset: 8})
+      .setLngLat(place.coordinates).setText(place.name).addTo(map);
+  },
+});
 initializeWorkspace();
 setInterval(refresh, 15000);
 function refreshMembershipIndicators() {

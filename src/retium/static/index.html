@@ -7,13 +7,32 @@
   <title>Reticom</title>
   <link rel="icon" href="/favicon.ico?v=20260908-1" sizes="any">
   <link rel="stylesheet" href="/vendor/maplibre-gl/maplibre-gl.css?v=6.6.0">
-  <link rel="stylesheet" href="/styles.css?v=20261127-2">
-  <link rel="stylesheet" href="/intel-packs.css?v=20261126-1">
-  <link rel="stylesheet" href="/command-workspace.css?v=20261125-1">
+  <link rel="stylesheet" href="/styles.css?v=20261130-10">
+  <link rel="stylesheet" href="/intel-packs.css?v=20261130-2">
+  <link rel="stylesheet" href="/command-workspace.css?v=20261130-2">
 </head>
 <body>
   <header class="topbar">
     <div class="brand"><span class="brand-mark">R</span><span>RETICOM</span></div>
+    <div id="mapSearch" class="map-search">
+      <button class="map-search-toggle" type="button" aria-label="Search map" aria-expanded="false" aria-controls="mapSearchPanel">
+        <svg class="search-glass" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/></svg>
+        <svg class="search-back" viewBox="0 0 24 24" aria-hidden="true"><path d="m11 5-7 7 7 7M4 12h16"/></svg>
+      </button>
+      <div id="mapSearchPanel" class="map-search-panel">
+        <form role="search" aria-label="Map search">
+          <input type="search" aria-label="Place, address or coordinates" placeholder="Search map" autocomplete="off" spellcheck="false" enterkeyhint="search" maxlength="160" required>
+          <button type="submit" aria-label="Find on map" title="Find on map">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/></svg>
+          </button>
+        </form>
+        <div class="map-search-feedback" hidden>
+          <p role="status"></p>
+          <ul aria-label="Search results"></ul>
+          <a class="map-search-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" hidden>© OpenStreetMap contributors</a>
+        </div>
+      </div>
+    </div>
     <button id="intelPacksToggle" type="button" aria-label="Map layers" aria-expanded="false" aria-controls="intelPacksPanel" title="Map layers and intel packs">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg><span class="intel-packs-toggle-label">Map layers</span><span data-intel-count hidden></span>
     </button>
@@ -117,84 +136,46 @@
     </section>
     <dl id="connectivityMetrics"></dl>
     <ul id="connectivityLinks"></ul>
+    <button data-bluetooth-fallback type="button" class="secondary compact hidden">Bluetooth fallback</button>
     <small>Bars show Reticulum connectivity, not cellular reception. One bar means connected but unmeasured. Measured team responses: four bars ≤300 ms, three ≤1 s, two slower. Measurements expire after 45 seconds.</small>
   </section>
   <aside id="userSettingsPanel" class="settings-panel hidden" aria-label="User settings">
-    <div class="settings-head"><div><span class="eyebrow">USER SETTINGS</span><h2>Field identity</h2></div><button id="closeUserSettings" class="text-button">CLOSE</button></div>
-    <button type="button" class="secondary compact" data-open-continuity>TEAM CONTINUITY</button>
-    <label>CALLSIGN<input id="settingsCallsign" maxlength="24" autocomplete="nickname" autocapitalize="characters"></label>
-    <fieldset class="icon-picker">
-      <legend>CALLSIGN ICON</legend>
-      <button type="button" data-icon="dot" aria-label="Dot icon"><span>●</span><small>DOT</small></button>
-      <button type="button" data-icon="diamond" aria-label="Diamond icon"><span>◆</span><small>DIAMOND</small></button>
-      <button type="button" data-icon="triangle" aria-label="Triangle icon"><span>▲</span><small>TRIANGLE</small></button>
-      <button type="button" data-icon="square" aria-label="Square icon"><span>■</span><small>SQUARE</small></button>
-      <button type="button" data-icon="cross" aria-label="Cross icon"><span>✚</span><small>CROSS</small></button>
-      <button type="button" data-icon="hex" aria-label="Hexagon icon"><span>⬢</span><small>HEX</small></button>
-      <button type="button" data-icon="star" aria-label="Star icon"><span>★</span><small>STAR</small></button>
-      <button type="button" data-icon="target" aria-label="Target icon"><span>◎</span><small>TARGET</small></button>
-      <button type="button" data-icon="arrow" aria-label="Arrow icon"><span>➤</span><small>ARROW</small></button>
-      <button type="button" data-icon="chevron" aria-label="Chevron icon"><span>⟫</span><small>CHEVRON</small></button>
-      <button type="button" data-icon="bolt" aria-label="Bolt icon"><span>ϟ</span><small>BOLT</small></button>
-      <button type="button" data-icon="beacon" aria-label="Beacon icon"><span>◉</span><small>BEACON</small></button>
-    </fieldset>
-    <fieldset class="color-picker">
-      <legend>MARKER COLOR</legend>
-      <button type="button" data-color="moss" aria-label="Moss color" style="--swatch:#82936f"><span></span><small>MOSS</small></button>
-      <button type="button" data-color="amber" aria-label="Amber color" style="--swatch:#a48d61"><span></span><small>AMBER</small></button>
-      <button type="button" data-color="rust" aria-label="Rust color" style="--swatch:#9a6552"><span></span><small>RUST</small></button>
-      <button type="button" data-color="steel" aria-label="Steel color" style="--swatch:#66818c"><span></span><small>STEEL</small></button>
-      <button type="button" data-color="teal" aria-label="Teal color" style="--swatch:#5f887e"><span></span><small>TEAL</small></button>
-      <button type="button" data-color="plum" aria-label="Plum color" style="--swatch:#806d84"><span></span><small>PLUM</small></button>
-    </fieldset>
-    <label class="module-choice"><input id="shareFacingDirection" type="checkbox"><span><b>Share facing direction</b><small>Phone direction, not eye tracking. Only while Reticom is open and your screen is unlocked.</small></span></label>
-    <small id="facingDirectionStatus" role="status">Waiting for compass</small>
-    <section id="ttsVoiceSettings" class="tts-settings hidden" aria-labelledby="ttsVoiceLabel">
-      <label id="ttsVoiceLabel" for="ttsVoiceSelect">TTS VOICE</label>
-      <div class="tts-voice-control">
-        <select id="ttsVoiceSelect" disabled><option>Loading phone voices…</option></select>
-        <button id="previewTtsVoice" type="button" class="secondary compact" disabled>PREVIEW</button>
+    <div class="settings-head"><h2>User settings</h2><button id="closeUserSettings" class="text-button" aria-label="Close user settings">Close</button></div>
+    <details name="user-settings" class="advanced-network-settings">
+      <summary><strong>Profile</strong><b id="settingsProfileName"></b></summary>
+      <div class="advanced-network-body">
+        <label>CALLSIGN<input id="settingsCallsign" maxlength="24" autocomplete="nickname" autocapitalize="characters"></label>
+        <fieldset class="icon-picker">
+          <legend>CALLSIGN ICON</legend>
+          <button type="button" data-icon="dot" aria-label="Dot icon"><span>●</span><small>DOT</small></button>
+          <button type="button" data-icon="diamond" aria-label="Diamond icon"><span>◆</span><small>DIAMOND</small></button>
+          <button type="button" data-icon="triangle" aria-label="Triangle icon"><span>▲</span><small>TRIANGLE</small></button>
+          <button type="button" data-icon="square" aria-label="Square icon"><span>■</span><small>SQUARE</small></button>
+          <button type="button" data-icon="cross" aria-label="Cross icon"><span>✚</span><small>CROSS</small></button>
+          <button type="button" data-icon="hex" aria-label="Hexagon icon"><span>⬢</span><small>HEX</small></button>
+          <button type="button" data-icon="star" aria-label="Star icon"><span>★</span><small>STAR</small></button>
+          <button type="button" data-icon="target" aria-label="Target icon"><span>◎</span><small>TARGET</small></button>
+          <button type="button" data-icon="arrow" aria-label="Arrow icon"><span>➤</span><small>ARROW</small></button>
+          <button type="button" data-icon="chevron" aria-label="Chevron icon"><span>⟫</span><small>CHEVRON</small></button>
+          <button type="button" data-icon="bolt" aria-label="Bolt icon"><span>ϟ</span><small>BOLT</small></button>
+          <button type="button" data-icon="beacon" aria-label="Beacon icon"><span>◉</span><small>BEACON</small></button>
+        </fieldset>
+        <fieldset class="color-picker">
+          <legend>MARKER COLOR</legend>
+          <button type="button" data-color="moss" aria-label="Moss color" style="--swatch:#82936f"><span></span><small>MOSS</small></button>
+          <button type="button" data-color="amber" aria-label="Amber color" style="--swatch:#a48d61"><span></span><small>AMBER</small></button>
+          <button type="button" data-color="rust" aria-label="Rust color" style="--swatch:#9a6552"><span></span><small>RUST</small></button>
+          <button type="button" data-color="steel" aria-label="Steel color" style="--swatch:#66818c"><span></span><small>STEEL</small></button>
+          <button type="button" data-color="teal" aria-label="Teal color" style="--swatch:#5f887e"><span></span><small>TEAL</small></button>
+          <button type="button" data-color="plum" aria-label="Plum color" style="--swatch:#806d84"><span></span><small>PLUM</small></button>
+        </fieldset>
+        <button id="saveUserSettings" type="button">Save profile</button>
+        <small>Device identity <code id="fieldIdentity">—</code></small>
       </div>
-      <small id="ttsVoiceStatus">Used for incoming text and assignment announcements on this phone.</small>
-    </section>
-    <section id="offlineMapSettings" class="offline-map-settings" aria-labelledby="offlineMapLabel">
-      <div class="offline-map-head">
-        <div><span class="data-label">MAP STORAGE</span><strong id="offlineMapLabel">Offline maps</strong></div>
-        <span id="offlineMapStorage">0 B</span>
-      </div>
-      <p>Save the area currently visible on the map. Reticom uses it automatically when Internet access drops.</p>
-      <label for="offlineMapDetail">MAP DETAIL</label>
-      <select id="offlineMapDetail">
-        <option value="12" selected>AREA · ROADS</option>
-        <option value="14">LOCAL · STREETS + BUILDINGS</option>
-      </select>
-      <div id="offlineMapEstimate" class="offline-map-estimate" aria-live="polite">Open the map to select an area.</div>
-      <button id="downloadOfflineMap" type="button" disabled>DOWNLOAD CURRENT VIEW <span>↓</span></button>
-      <div id="offlineMapList" class="offline-map-list empty-copy">No offline areas saved.</div>
-      <small>Offline downloads use OpenFreeMap vector data. Satellite imagery still needs Internet access.</small>
-    </section>
-    <section id="offlineRoutingSettings" class="offline-map-settings" aria-labelledby="offlineRoutingLabel">
-      <div class="offline-map-head"><strong id="offlineRoutingLabel">Offline navigation</strong></div>
-      <label for="routingMode">ROUTE CALCULATION</label>
-      <select id="routingMode">
-        <option value="auto">Offline first · online if no region saved</option>
-        <option value="offline">Offline only · never send route coordinates online</option>
-      </select>
-      <small data-routing-status role="status">Walking and driving need routing data, not just map images.</small>
-      <div data-routing-packs class="offline-map-list empty-copy">Open settings to check saved routing regions.</div>
-      <div class="routing-catalogue-head"><label for="routingRegionSearch">DOWNLOAD REGIONS</label><button type="button" data-catalogue-refresh class="secondary compact">REFRESH</button></div>
-      <input id="routingRegionSearch" data-region-search type="search" placeholder="Search country or region" autocomplete="off" aria-label="Search routing regions">
-      <small data-catalogue-status role="status">Open settings to load the region catalogue.</small>
-      <div data-region-list class="routing-region-list"></div>
-      <details class="routing-import"><summary>Import a region file instead</summary>
-        <label for="routingPackFile">ROUTING PACK (.RETIROUTE)</label>
-        <input id="routingPackFile" type="file" accept=".retiroute,application/zip,application/octet-stream">
-      </details>
-      <small>Map images are separate. Routes must stay within one region; live traffic and new closures are not available offline. <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · extracts by Geofabrik.</small>
-    </section>
-    <details id="advancedMapSettings" class="advanced-network-settings advanced-map-settings">
+    </details>
+    <details name="user-settings" id="advancedMapSettings" class="advanced-network-settings advanced-map-settings">
       <summary>
-        <span><small>ADVANCED SETTINGS</small><strong>Map display</strong></span>
+        <strong>Map &amp; compass</strong>
         <b id="mapGridSettingsState">GRID ON</b>
       </summary>
       <div class="advanced-network-body">
@@ -202,11 +183,52 @@
           <span><strong>MGRS communication grid</strong><small>Show the worldwide grid and map-centre reference.</small></span>
           <button id="mapGridSettingsToggle" type="button" class="secondary compact" aria-pressed="true">TURN OFF</button>
         </div>
+        <label class="module-choice"><input id="shareFacingDirection" type="checkbox"><span><b>Share facing direction</b><small>Phone direction, not eye tracking. Only while Reticom is open and your screen is unlocked.</small></span></label>
+        <small id="facingDirectionStatus" role="status">Waiting for compass</small>
       </div>
     </details>
-    <details id="advancedNetworkSettings" class="advanced-network-settings">
+    <details name="user-settings" class="advanced-network-settings">
+      <summary><strong>Offline maps &amp; routes</strong></summary>
+      <div class="advanced-network-body">
+        <section id="offlineMapSettings" class="offline-map-settings" aria-labelledby="offlineMapLabel">
+          <div class="offline-map-head">
+            <div><span class="data-label">MAP STORAGE</span><strong id="offlineMapLabel">Offline maps</strong></div>
+            <span id="offlineMapStorage">0 B</span>
+          </div>
+          <p>Save the visible area at every available detail level. Zoom in offline to see streets, paths and buildings.</p>
+          <div id="offlineMapEstimate" class="offline-map-estimate" aria-live="polite">Open the map to select an area.</div>
+          <button id="downloadOfflineMap" type="button" disabled>DOWNLOAD CURRENT VIEW <span>↓</span></button>
+          <div id="offlineMapList" class="offline-map-list empty-copy">No offline areas saved.</div>
+          <small>Offline downloads use OpenFreeMap vector data. Satellite imagery still needs Internet access.</small>
+        </section>
+        <section id="offlineRoutingSettings" class="offline-map-settings" aria-labelledby="offlineRoutingLabel">
+          <div class="offline-map-head"><strong id="offlineRoutingLabel">Offline navigation</strong></div>
+          <label for="routingMode">ROUTE CALCULATION</label>
+          <select id="routingMode">
+            <option value="auto">Offline first · online if no region saved</option>
+            <option value="offline">Offline only · never send route coordinates online</option>
+          </select>
+          <small data-routing-status role="status">Walking and driving need routing data, not just map images.</small>
+          <div data-routing-packs class="offline-map-list empty-copy">Open settings to check saved routing regions.</div>
+          <details class="routing-import"><summary>Import a routing pack</summary>
+            <label for="routingPackFile">ROUTING PACK (.RETIROUTE)</label>
+            <input id="routingPackFile" type="file" accept=".retiroute,application/zip,application/octet-stream">
+          </details>
+          <small>Map images are separate. Routes must stay within one region; live traffic and new closures are not available offline. <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · extracts by Geofabrik.</small>
+        </section>
+      </div>
+    </details>
+    <details name="user-settings" id="ttsVoiceSettings" class="advanced-network-settings hidden"><summary><strong>Voice announcements</strong></summary><div class="advanced-network-body">
+      <label id="ttsVoiceLabel" for="ttsVoiceSelect">TTS VOICE</label>
+      <div class="tts-voice-control">
+        <select id="ttsVoiceSelect" disabled><option>Loading phone voices…</option></select>
+        <button id="previewTtsVoice" type="button" class="secondary compact" disabled>PREVIEW</button>
+      </div>
+      <small id="ttsVoiceStatus">Used for incoming text and assignment announcements on this phone.</small>
+    </div></details>
+    <details name="user-settings" id="advancedNetworkSettings" class="advanced-network-settings">
       <summary>
-        <span><small>ADVANCED NETWORK</small><strong>Internet connection</strong></span>
+        <strong>Internet connection</strong>
         <b id="networkRoutingMode">AUTO</b>
       </summary>
       <div class="advanced-network-body">
@@ -225,16 +247,23 @@
         <small>Nearby Wi-Fi peers connect separately. No VPN is required.</small>
       </div>
     </details>
-    <p class="safety-copy">This callsign, icon, and color are signed into your Reticulum events. Your cryptographic identity remains unchanged.</p>
-    <button id="saveUserSettings">SAVE SETTINGS <span>→</span></button>
-    <div id="teamSessionSettings" class="team-session-settings hidden">
-      <span class="data-label">TEAM SESSION</span>
-      <strong id="settingsTeamName">—</strong>
-      <small id="fieldAdminMode" class="hidden">TEAM ADMIN MODE · You can remove shared team content.</small>
-      <p>Leaving removes this team from Field. Your identity and user settings stay on this device.</p>
-      <button id="leaveTeam" class="danger-button">LEAVE TEAM</button>
-      <small>My device identity</small><code id="membershipDeviceIdentity" class="membership-identity"></code>
-    </div>
+    <details name="user-settings" id="layerDataSources" class="advanced-network-settings">
+      <summary><strong>Data source settings</strong></summary>
+      <div class="advanced-network-body" data-source-settings></div>
+    </details>
+    <details name="user-settings" class="advanced-network-settings">
+      <summary><strong>Team</strong></summary>
+      <div class="advanced-network-body">
+        <button type="button" class="secondary compact" data-open-continuity>TEAM CONTINUITY</button>
+        <div id="teamSessionSettings" class="team-session-settings hidden">
+          <strong id="settingsTeamName">—</strong>
+          <small id="fieldAdminMode" class="hidden">TEAM ADMIN MODE · You can remove shared team content.</small>
+          <p>Leaving removes this team from Field. Your identity and user settings stay on this device.</p>
+          <button id="leaveTeam" class="danger-button">LEAVE TEAM</button>
+          <small>My device identity</small><code id="membershipDeviceIdentity" class="membership-identity"></code>
+        </div>
+      </div>
+    </details>
   </aside>
 
   <aside id="adminSettingsPanel" class="settings-panel admin-settings-panel hidden" aria-label="Team admin settings">
@@ -443,19 +472,13 @@
       <p class="safety-copy">This device becomes the team host and keeps its Reticulum destination available while Reticom is running.</p>
       <div class="nearby-head"><span class="data-label">NEARBY ON RETICULUM</span><button id="refreshNearby" class="text-button">SCAN</button></div>
       <div id="nearbyTeams" class="nearby-list empty-copy">Listening for team announces on this network.</div>
-      <p class="safety-copy">QR camera frames are decoded on this local node. Same-Wi-Fi teams use Reticulum announces. Bluetooth requires a native mobile transport.</p>
+      <button data-bluetooth-fallback type="button" class="secondary compact hidden">Bluetooth fallback</button>
+      <p class="safety-copy">Nearby teams can appear when both devices share a Wi-Fi network. A join code or QR code identifies the team.</p>
       <div class="setup-identity"><span class="data-label">FIELD IDENTITY</span><code id="setupFieldIdentity">—</code></div>
     </section>
   </main>
 
   <main id="fieldView" class="field-shell hidden">
-    <section id="fieldRadioPage" class="field-page field-radio-page hidden" aria-labelledby="fieldRadioTitle">
-      <div class="field-radio-content">
-        <h1 id="fieldRadioTitle">Comms only</h1>
-        <p id="fieldRadioTeam"></p>
-        <button id="radioPttButton" class="ptt-button large" type="button" title="Hold to broadcast"><span class="ptt-dot" aria-hidden="true"></span><b>HOLD TO BROADCAST</b><small>CONNECTING LIVE · CLIP FALLBACK</small></button>
-      </div>
-    </section>
     <section id="fieldMapPage" class="field-page field-map-page">
       <div id="fieldMapCanvas" class="field-map-canvas"></div>
       <div id="fieldMapFallback" class="field-map-fallback"><b>LOADING MAP</b><span>The map loads independently from the Reticulum team link.</span></div>
@@ -534,29 +557,32 @@
     </section>
 
     <section id="fieldFeedPage" class="field-page field-feed-page hidden">
-      <header class="page-head"><h1>Intel feed</h1><span id="feedCount" class="module-state">0 events</span></header>
+      <header class="page-head"><h1>Intel feed</h1><div class="feed-controls"><span id="feedCount">0 events</span><select id="fieldFeedFilter" aria-label="Filter intel feed"><option value="all">All activity</option><option value="text">Messages</option><option value="voice">Voice</option><option value="other">Other activity</option></select></div></header>
       <div class="feed-layout">
-        <section><div id="fieldFeedList" class="field-feed-list empty-copy">Fetching verified events over Reticulum…</div></section>
-        <section id="fieldTasksModule" class="feed-tasks hidden">
-          <div class="module-head"><div><span class="eyebrow">TASKS MODULE</span><h2>Assignments</h2></div><span id="taskSyncState" class="module-state">SYNCING</span></div>
+        <section id="feedThread" aria-label="Intel feed history"><div id="fieldFeedList" class="field-feed-list empty-copy">Fetching verified events over Reticulum…</div></section>
+        <details id="fieldTasksModule" class="feed-tasks hidden">
+          <summary>Assignments <span id="taskSyncState" class="module-state">SYNCING</span></summary>
           <div id="fieldTaskList" class="task-list empty-copy">Fetching over Reticulum…</div>
-        </section>
+        </details>
       </div>
-      <section class="feed-comms panel">
-        <button id="feedPttButton" class="ptt-button" title="Hold or use F9 / F13–F24"><span class="ptt-dot"></span><b>HOLD TO BROADCAST</b><small>CONNECTING LIVE · CLIP FALLBACK</small></button>
+      <section class="feed-comms" aria-label="Team message composer">
         <div class="feed-message-row">
           <textarea id="message" rows="1" maxlength="160" placeholder="Message the team" aria-label="Message the team"></textarea>
-          <button id="sendMessage">SEND <span>→</span></button>
+          <button id="feedPttButton" type="button" class="ptt-button" title="Hold to talk to the team" data-idle-label="Hold to talk to the team">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-3 0h6"/></svg>
+            <b class="visually-hidden">Hold to talk to the team</b><small class="visually-hidden">Connecting live · recorded fallback</small>
+          </button>
+          <button id="sendMessage" type="button" aria-label="Send team message" title="Send team message" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 19 9-19 9 4-9-4-9Zm4 9h15"/></svg></button>
         </div>
+        <small id="feedVoiceState" role="status"></small>
         <div id="deliveryState" class="delivery-state idle" role="status">No packet sent in this session.</div>
       </section>
     </section>
 
     <section id="fieldOpsPage" class="field-page field-ops-page hidden">
-      <header class="page-head"><h1>Operators</h1><div class="identity-inline"><span>Field identity</span><code id="fieldIdentity">—</code></div></header>
+      <header class="page-head"><h1>Operators</h1><span id="opsRosterCount" class="module-state">0 operators</span></header>
       <div class="ops-layout">
         <section class="ops-operators panel">
-          <h2>Team roster</h2>
           <div id="opsOperatorList" class="operator-list empty-copy">Waiting for verified operator events.</div>
           <section class="shared-routes-panel hidden" aria-labelledby="fieldSharedRoutesTitle">
             <h3 id="fieldSharedRoutesTitle">Shared routes</h3>
@@ -596,6 +622,6 @@
   </nav>
 
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="/app.js?v=20261127-4"></script>
+  <script type="module" src="/app.js?v=20261130-20"></script>
 </body>
 </html>

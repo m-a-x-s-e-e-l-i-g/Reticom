@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="field_title">Reticom Field</string>
+    <string name="startup_runtime">Preparing the local runtime…</string>
+    <string name="startup_node">Starting Reticulum communications…</string>
+    <string name="startup_server">Waiting for the local service…</string>
+    <string name="startup_workspace">Opening your workspace…</string>
+    <string name="startup_team">Loading saved team state…</string>
+    <string name="startup_map">Preparing the map…</string>
+    <string name="startup_node_failed">Local communications could not start.</string>
+    <string name="startup_workspace_failed">Your workspace could not open.</string>
+    <string name="startup_retry">Try again</string>
+</resources>

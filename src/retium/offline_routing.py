@@ -262,15 +262,13 @@ class OfflineRouting:
                     continue
                 except ValueError:
                     continue
-            raise RoutingError("No offline route within this pack. Download a larger region or choose another destination.", "no_route", 409)
+            raise RoutingError("No offline route within this pack. Import a pack with wider coverage or choose another destination.", "no_route", 409)
 
 
 def offline_routing_router(data_dir: Path):
     router = APIRouter()
     store = OfflineRouting(data_dir / "offline-routing")
     router.store = store
-    from .routing_catalogue import add_catalogue_routes
-    add_catalogue_routes(router, store, data_dir)
 
     @router.get("/api/offline-routing")
     async def listing():

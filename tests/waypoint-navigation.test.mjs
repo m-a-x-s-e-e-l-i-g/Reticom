@@ -15,7 +15,7 @@ test("waypoint navigation follows each numbered stop and requests fresh route le
   const nodes = new Map(), requests = [], arrivals = [], sharedTargets = [], driving = [], sharingWrites = [];
   let rendered;
   const context = createContext({
-    waypointNavigation: null, waypointNavigationWatchId: null, nativeLocation: null,
+    waypointNavigation: null, waypointNavigationWatchId: null, nativeLocation: null, commsOnly: false,
     intelPacks: {setDrivingRoads: enabled => driving.push(enabled)},
     WAYPOINT_ARRIVAL_RADIUS_METERS: 35, WAYPOINT_MAX_ARRIVAL_ACCURACY_METERS: 75,
     navigator: {geolocation: {watchPosition() {}, clearWatch() {}}},
@@ -52,6 +52,10 @@ test("waypoint navigation follows each numbered stop and requests fresh route le
   assert.deepEqual(sharedTargets, ["1"], "the starting waypoint is published before the first GPS fix");
   assert.equal(nodes.get("waypointNavigationLabel").textContent, "Waypoint 1 · 1/6");
   assert.deepEqual(rendered.features[0].geometry.coordinates.map(point => point[0]).join(","), sequence.map(stop => stop.target[0]).join(","));
+  context.commsOnly = true;
+  context.updateWaypointNavigation(position([14.48, 35.9]));
+  assert.equal(requests.length, 0);
+  context.commsOnly = false;
   context.updateWaypointNavigation(position([14.48, 35.9]));
   context.updateWaypointNavigation(position(sequence[0].target, 100));
   assert.equal(context.waypointNavigation.id, "1");

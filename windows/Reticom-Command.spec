@@ -10,7 +10,6 @@ generated_dir = project_root / "build" / "windows"
 
 datas = [(str(static_dir), "retium/static")]
 datas += [(str(project_root / "src/retium/routing-defaults.json"), "retium")]
-datas += [(str(project_root / "src/retium/routing-catalogue.json"), "retium")]
 datas += collect_data_files("webview")
 datas += collect_data_files("faster_whisper")
 datas += copy_metadata("pywebview")

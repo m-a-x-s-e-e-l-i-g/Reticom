@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {displayPositionSeries} from "../src/retium/static/location-filter.js";
+import {displayPositionSeries, locationTime, positionUpdateLabel} from "../src/retium/static/location-filter.js";
 
 function fix(id, time, lat, lon, accuracy = 8) {
   return {
@@ -15,6 +15,16 @@ function fix(id, time, lat, lon, accuracy = 8) {
     network: {received_at: time, sender_hash: "alpha"},
   };
 }
+
+test("the position update label uses the fix time even when it synced much later", () => {
+  const now = 1700000000;
+  const position = fix("cached", now - 7200, 51.5, 4.3);
+  position.network.received_at = now - 5;
+  assert.equal(positionUpdateLabel(locationTime(position), now), "Position updated 2 hours ago");
+  assert.equal(positionUpdateLabel(now - 60, now), "Position updated 1 minute ago");
+  assert.equal(positionUpdateLabel(now - 1, now), "Position updated just now");
+  assert.equal(positionUpdateLabel(undefined, now), "Position update time unavailable");
+});
 
 test("ignores an inaccurate fix after a trusted position", () => {
   const series = displayPositionSeries([

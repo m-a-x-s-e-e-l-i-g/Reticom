@@ -1,28 +1,14 @@
-"""Verified regional routing downloads; no arbitrary URL/file input from clients."""
-from __future__ import annotations
-
-import asyncio
+"""Validate release manifests produced by the offline routing pack builder."""
 from datetime import datetime
-import hashlib
-import json
-from pathlib import Path
 import re
-import shutil
-import threading
-import time
 from urllib.parse import unquote, urlparse
-from urllib.request import HTTPRedirectHandler, Request as HTTPRequest, build_opener
-from fastapi import HTTPException, Request
 
-from .offline_routing import GRAPH_VERSION, MAX_EXPANDED, MAX_UPLOAD, OfflineRouting, RoutingError, PACK_ID, point
+from .offline_routing import GRAPH_VERSION, MAX_EXPANDED, MAX_UPLOAD, RoutingError, PACK_ID, point
 
-CATALOGUE_URL = "https://github.com/m-a-x-s-e-e-l-i-g/Reticom/releases/download/routing-catalogue-v1/catalogue.json"
 ASSET_PREFIX = "/m-a-x-s-e-e-l-i-g/Reticom/releases/download/"
-CATALOGUE_LIMIT = 1024 * 1024
-ACTIVE = {"downloading", "verifying", "installing"}
 
 
-def allowed_url(url, redirect=False):
+def allowed_url(url):
     parsed = urlparse(url)
     if parsed.scheme != "https" or parsed.username or parsed.password or parsed.port not in (None, 443) or parsed.fragment:
         raise RoutingError("Untrusted routing download URL")
@@ -30,20 +16,7 @@ def allowed_url(url, redirect=False):
         parts = unquote(parsed.path[len(ASSET_PREFIX):]).split("/")
         if len(parts) == 2 and all(re.fullmatch(r"[a-zA-Z0-9._-]+", p) and p not in (".", "..") for p in parts):
             return url
-    if redirect and parsed.hostname == "release-assets.githubusercontent.com":
-        return url
     raise RoutingError("Routing downloads must come from Reticom's published data releases")
-
-
-class SafeRedirects(HTTPRedirectHandler):
-    def redirect_request(self, request, fp, code, message, headers, newurl):
-        allowed_url(newurl, redirect=True)
-        return super().redirect_request(request, fp, code, message, headers, newurl)
-
-
-def open_download(url):
-    allowed_url(url)
-    return build_opener(SafeRedirects()).open(HTTPRequest(url, headers={"User-Agent": "Reticom-routing/1", "Accept-Encoding": "identity"}), timeout=30)
 
 
 def validate_catalogue(data):
@@ -85,202 +58,3 @@ def validate_catalogue(data):
             raise RoutingError("Region has no download")
         allowed_url(entry["url"])
     return data
-
-
-def atomic_json(path, data):
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(data), "utf-8")
-    temporary.replace(path)
-
-
-class RoutingCatalogue:
-    def __init__(self, store, *, bundled=None, opener=open_download, development=None):
-        self.store = store
-        self.bundled = bundled or Path(__file__).with_name("routing-catalogue.json")
-        self.cache = store.root / ".catalogue.json"
-        self.state = store.root / ".download.json"
-        self.partial = store.root / ".catalogue-download.part"
-        # Explicit local build directory is a development-only input, never a
-        # path supplied by a web client. The phone always uses public HTTPS.
-        self.development = development
-        self.opener = opener
-        self.lock = threading.RLock()
-        self.refresh_lock = asyncio.Lock()
-        self.cancelled = threading.Event()
-        self.task = None
-        self.job = None
-        self.last_write = 0
-        self.refresh_at = 0
-        self.catalogue_error = ""
-        try:
-            self.job = json.loads(self.state.read_text("utf-8"))
-            if self.job.get("status") in ACTIVE:
-                self.job = {**self.job, "status": "error", "error": "Download interrupted. Retry to download again."}
-        except (ValueError, OSError, AttributeError):
-            self.job = None
-
-    def _read(self):
-        paths = [self.cache, self.bundled]
-        candidates = []
-        if self.development:
-            paths.insert(0, self.development / "catalogue.json")
-        for path in paths:
-            try:
-                if path.stat().st_size > CATALOGUE_LIMIT:
-                    continue
-                data = validate_catalogue(json.loads(path.read_text("utf-8")))
-                if self.development and path == self.development / "catalogue.json":
-                    return data
-                candidates.append(data)
-            except (OSError, ValueError, TypeError):
-                continue
-        if candidates:
-            # App updates must not be shadowed by an older cached catalogue.
-            return max(candidates, key=lambda data: datetime.fromisoformat(data["generated_at"]).timestamp() if data.get("generated_at") else 0)
-        return {"format": "reticom-routing-catalogue-v1", "valhalla_version": GRAPH_VERSION, "regions": []}
-
-    def snapshot(self):
-        with self.lock:
-            catalogue = self._read()
-            installed = {p["id"]: p for p in self.store.listing()["packs"]}
-            entries = []
-            for region in catalogue["regions"]:
-                pack = installed.get(region["id"])
-                state = "available" if pack is None else "installed" if pack.get("catalogue_sha256") == region["sha256"] else "update_available"
-                if state != "installed" and not catalogue.get("published", False) and not self.development:
-                    state = "unpublished"
-                entries.append({**region, "state": state})
-            return {"regions": entries, "job": dict(self.job) if self.job else None,
-                    "error": self.catalogue_error, "generated_at": catalogue.get("generated_at"),
-                    "development": bool(self.development and (self.development / "catalogue.json").exists())}
-
-    def _set(self, **values):
-        with self.lock:
-            self.job = {**(self.job or {}), **values}
-            now = time.monotonic()
-            if "status" in values or now - self.last_write >= 1:
-                atomic_json(self.state, self.job)
-                self.last_write = now
-
-    def refresh(self):
-        with self.lock:
-            now = time.monotonic()
-            if now - self.refresh_at < 60:
-                return
-            self.refresh_at = now
-        try:
-            with self.opener(CATALOGUE_URL) as response:
-                raw = response.read(CATALOGUE_LIMIT + 1)
-            if len(raw) > CATALOGUE_LIMIT:
-                raise RoutingError("Catalogue download is too large")
-            data = validate_catalogue(json.loads(raw))
-            with self.lock:
-                atomic_json(self.cache, data)
-                self.catalogue_error = ""
-        except (OSError, ValueError) as exc:
-            with self.lock:
-                self.catalogue_error = "Could not refresh the catalogue. Saved regions and the built-in list remain available."
-
-    def start(self, region_id):
-        if self.task and not self.task.done():
-            raise RoutingError("Finish or cancel the current download first", "download_busy", 409)
-        catalogue = self._read()
-        entry = next((p for p in catalogue["regions"] if p["id"] == region_id), None)
-        if entry is None:
-            raise RoutingError("Unknown catalogue region", "not_found", 404)
-        if not catalogue.get("published", False) and not self.development:
-            raise RoutingError("These packs have not been published yet. Refresh after the data release is available.", "unpublished", 409)
-        if not self.store.engine.available():
-            raise RoutingError("This build has no offline routing engine", "engine_unavailable", 409)
-        if shutil.disk_usage(self.store.root).free < entry["bytes"] + entry["expanded_bytes"] + 128 * 1024**2:
-            raise RoutingError("Not enough free space for this region", "storage_full", 409)
-        self.cancelled.clear()
-        self._set(id=region_id, name=entry["name"], status="downloading", downloaded_bytes=0,
-                  total_bytes=entry["bytes"], error="")
-        self.task = asyncio.create_task(asyncio.to_thread(self._download, dict(entry)))
-
-    def cancel(self):
-        with self.lock:
-            if self.job and self.job["status"] in ("downloading", "verifying"):
-                self.cancelled.set()
-            elif self.job and self.job["status"] == "installing":
-                raise RoutingError("Installation is finishing; it cannot be cancelled now", "installing", 409)
-
-    def _check_cancelled(self):
-        if self.cancelled.is_set():
-            raise InterruptedError("Download cancelled")
-
-    def _download(self, entry):
-        try:
-            local = self.development / urlparse(entry["url"]).path.rsplit("/", 1)[1] if self.development else None
-            source = local.open("rb") if local and local.is_file() else self.opener(entry["url"])
-            digest, received = hashlib.sha256(), 0
-            with source, self.partial.open("wb") as output:
-                while chunk := source.read(256 * 1024):
-                    self._check_cancelled()
-                    received += len(chunk)
-                    if received > entry["bytes"]:
-                        raise RoutingError("Downloaded region is larger than its catalogue entry")
-                    digest.update(chunk)
-                    output.write(chunk)
-                    self._set(downloaded_bytes=received)
-            self._set(status="verifying")
-            self._check_cancelled()
-            if received != entry["bytes"] or digest.hexdigest() != entry["sha256"]:
-                raise RoutingError("Incomplete or damaged download. Retry this region.")
-            with self.lock:
-                self._check_cancelled()
-                self._set(status="installing")
-            self.store.install(self.partial, expected=entry)
-            self._set(status="ready", error="")
-        except InterruptedError:
-            self._set(status="cancelled", error="")
-        except Exception as exc:
-            self._set(status="error", error=str(exc) if isinstance(exc, RoutingError) else "Download failed. Check your connection and retry.")
-        finally:
-            self.partial.unlink(missing_ok=True)
-
-    async def close(self):
-        self.cancelled.set()
-        if self.task:
-            await self.task
-
-
-def add_catalogue_routes(router, store, data_dir):
-    # A developer's prepared packs can be exercised locally before publishing.
-    import os
-    development = Path(os.environ["RETICOM_ROUTING_CATALOGUE_DIR"]).resolve() if os.environ.get("RETICOM_ROUTING_CATALOGUE_DIR") else None
-    manager = RoutingCatalogue(store, development=development)
-    router.downloads = manager
-
-    @router.get("/api/offline-routing/catalogue")
-    async def catalogue():
-        return await asyncio.to_thread(manager.snapshot)
-
-    @router.post("/api/offline-routing/catalogue/refresh")
-    async def refresh(request: Request):
-        if request.headers.get("content-type") != "application/json":
-            raise HTTPException(415, "Use application/json")
-        async with manager.refresh_lock:
-            await asyncio.to_thread(manager.refresh)
-        return await asyncio.to_thread(manager.snapshot)
-
-    @router.post("/api/offline-routing/catalogue/{region_id}/download")
-    async def download(region_id: str, request: Request):
-        if request.headers.get("content-type") != "application/json":
-            raise HTTPException(415, "Use application/json")
-        try:
-            manager.start(region_id)
-            return {"accepted": True}
-        except RoutingError as exc:
-            raise HTTPException(exc.status, str(exc)) from exc
-
-    @router.post("/api/offline-routing/catalogue/cancel")
-    async def cancel(request: Request):
-        if request.headers.get("content-type") != "application/json":
-            raise HTTPException(415, "Use application/json")
-        try:
-            manager.cancel()
-            return {"accepted": True}
-        except RoutingError as exc:
-            raise HTTPException(exc.status, str(exc)) from exc

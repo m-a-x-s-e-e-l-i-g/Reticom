@@ -30,6 +30,7 @@ from .traffic import PERSONAL_FLIGHT_FALLBACK, TRAFFIC_PACKS, TRAFFIC_IDS, LiveT
 from .traffic_history import valid_identity
 from .road_disruptions import ROAD_PACK, RoadDisruptions, validate_road_filters
 from .transit import PublicTransit, TRANSIT_PACK
+from .gbfs import GBFS_IDS, GBFS_PACKS, SharedMobility
 
 
 ELEVATION_PACK = {
@@ -56,7 +57,7 @@ NIGHTLIGHTS_PACK = {
     "attribution": "NASA Black Marble / VIIRS", "attribution_url": "https://ladsweb.modaps.eosdis.nasa.gov/missions-and-measurements/science-domain/nighttime-lights", "min_zoom": 1,
     "ttl_seconds": 2592000, "credential_fields": [], "client_raster": True,
 }
-CATALOGUE = {p["id"]: p for p in [*PACKS, ROAD_PACK, TRANSIT_PACK, ELEVATION_PACK, AHN_PACK, BATHYMETRY_PACK, NIGHTLIGHTS_PACK, *TRAFFIC_PACKS]}
+CATALOGUE = {p["id"]: p for p in [*PACKS, ROAD_PACK, TRANSIT_PACK, *GBFS_PACKS, ELEVATION_PACK, AHN_PACK, BATHYMETRY_PACK, NIGHTLIGHTS_PACK, *TRAFFIC_PACKS]}
 GDACS_TYPES = tuple(item["id"] for item in CATALOGUE["gdacs"]["disaster_types"])
 DEFAULT_GDACS_TYPES = tuple(code for code in GDACS_TYPES if code != "DR")
 DEFAULT_ENABLED = ["gdacs", "military"]  # Trails now come from always-on basemap tiles.
@@ -473,7 +474,7 @@ class IntelPackStore:
                 "note": f"Worldwide offline snapshot · Overture {release}" + (" · Zoom in for more features" if truncated else "")}
 
     def load(self, pack_id, bbox, zoom):
-        if pack_id not in CATALOGUE or CATALOGUE[pack_id].get("client_raster") or pack_id in TRAFFIC_IDS:
+        if pack_id not in CATALOGUE or CATALOGUE[pack_id].get("client_raster") or pack_id in TRAFFIC_IDS or pack_id in GBFS_IDS:
             raise ValueError("Choose a public feature pack")
         bbox = validate_bounds(bbox)
         if not math.isfinite(zoom) or not 0 <= zoom <= 24:
@@ -637,6 +638,7 @@ def intel_router(data_dir: Path, *, store=None, elevation=None, traffic=None, in
     traffic = traffic or LiveTraffic(store)
     roads = RoadDisruptions(store)
     transit = PublicTransit()
+    shared_mobility = SharedMobility()
     router.traffic = traffic
     router.store = store
 
@@ -822,7 +824,7 @@ def intel_router(data_dir: Path, *, store=None, elevation=None, traffic=None, in
     async def live_features(pack_id: str, west: float, south: float, east: float, north: float, zoom: float, client: str):
         try:
             if pack_id not in TRAFFIC_IDS:
-                raise ValueError("Choose aircraft or vessels")
+                raise ValueError("Choose a live traffic layer")
             result = await traffic.load(pack_id, validate_bounds((west, south, east, north)), zoom, client)
             return JSONResponse(result, headers={"Cache-Control": "no-store"})
         except ValueError as exc:
@@ -856,13 +858,16 @@ def intel_router(data_dir: Path, *, store=None, elevation=None, traffic=None, in
     async def features(request: Request, pack_id: str, west: float, south: float, east: float, north: float, zoom: float, driving: bool = False):
         try:
             bounds = (west, south, east, north)
-            if pack_id == "transit":
+            if pack_id == "transit" or pack_id in GBFS_IDS:
                 bounds = validate_bounds(bounds)
                 if not math.isfinite(zoom) or not 0 <= zoom <= 24:
                     raise ValueError("Enter a valid map zoom")
                 result = store._empty(pack_id, "disabled")
                 if store.is_enabled(pack_id):
-                    result = await asyncio.to_thread(transit.load, bounds, zoom)
+                    if pack_id in GBFS_IDS:
+                        result = await shared_mobility.load(pack_id, bounds, zoom, result)
+                    else:
+                        result = await asyncio.to_thread(transit.load, bounds, zoom)
                 if result["status"] != "disabled" and not store.is_enabled(pack_id):
                     result = store._empty(pack_id, "disabled")
             elif pack_id == "roads":

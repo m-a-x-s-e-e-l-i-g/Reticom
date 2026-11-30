@@ -21,7 +21,7 @@ from .bootstrap import network_settings, write_custom_node
 from .continuity import TeamContinuity, atomic_json, endpoint
 from .live_voice import LIVE_VOICE_MAX_CHUNK, LiveVoiceError
 from .live_heading import HeadingClient, clock_ms, interval as heading_interval, TTL_MS
-from .offline_maps import OfflineMapError, OfflineMapStore
+from .offline_maps import OFFLINE_MAP_MAX_TILES, OFFLINE_MAP_MAX_ZOOM, OfflineMapError, OfflineMapStore
 from .offline_routing import offline_routing_router
 from .intel_packs import SHARED_INTEL_BYTES, SHARED_INTEL_KEYS, intel_router
 from .landmarks import landmark_router
@@ -831,7 +831,6 @@ def create_node_app(
             except asyncio.CancelledError:
                 pass
         await public_intel.traffic.close()
-        await offline_routes.downloads.close()
         await asyncio.to_thread(offline_routes.store.close)
         continuity_stopping = True
         if continuity_task is not None:
@@ -1038,6 +1037,21 @@ def create_node_app(
     @app.get("/api/health")
     async def health():
         return {"ready": service is not None}
+
+    @app.get("/api/network/bluetooth")
+    async def bluetooth_network():
+        if role != "field" or not isinstance(service, FieldSender) or team_membership is None:
+            raise HTTPException(status_code=503, detail="Field node is unavailable")
+        hosting = field_hosts_team()
+        reachable = False
+        if not hosting and service.host_directory and time.monotonic() - service.last_host_response < 25:
+            interface = RNS.Transport.next_hop_interface(bytes.fromhex(service.host_directory.active))
+            reachable = bool(interface and interface.online and not interface.detached)
+        return {
+            "team": team_membership.destination,
+            "hosting": hosting,
+            "reachable": reachable,
+        }
 
     @app.get("/api/state")
     async def state(limit: int = Query(default=200, ge=1, le=500)) -> dict[str, Any]:
@@ -2226,9 +2240,22 @@ def create_node_app(
         return {
             "packs": packs,
             "bytes": sum(int(pack.get("bytes", 0)) for pack in packs),
-            "max_tiles": 2500,
-            "max_zoom": 14,
+            "max_tiles": OFFLINE_MAP_MAX_TILES,
+            "max_zoom": OFFLINE_MAP_MAX_ZOOM,
         }
+
+    def start_offline_map_download(pack: dict) -> JSONResponse:
+        async def download() -> None:
+            try:
+                await asyncio.to_thread(offline_maps.download, pack["id"])
+            except Exception:
+                # The store records the error for the settings screen.
+                pass
+            finally:
+                offline_download_tasks.pop(pack["id"], None)
+
+        offline_download_tasks[pack["id"]] = asyncio.create_task(download())
+        return JSONResponse({"pack": pack}, status_code=202)
 
     @app.post("/api/offline-maps")
     async def create_offline_map(request: Request) -> JSONResponse:
@@ -2238,23 +2265,21 @@ def create_node_app(
                 raise OfflineMapError("Choose a visible map area before downloading")
             pack = offline_maps.create(
                 body["bounds"],
-                int(body.get("max_zoom", 14)),
+                int(body.get("max_zoom", OFFLINE_MAP_MAX_ZOOM)),
                 body.get("name"),
             )
-
-            async def download() -> None:
-                try:
-                    await asyncio.to_thread(offline_maps.download, pack["id"])
-                except Exception:
-                    # The store records a concise, user-facing error in the manifest.
-                    pass
-                finally:
-                    offline_download_tasks.pop(pack["id"], None)
-
-            offline_download_tasks[pack["id"]] = asyncio.create_task(download())
-            return JSONResponse({"pack": pack}, status_code=202)
+            return start_offline_map_download(pack)
         except (OfflineMapError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/offline-maps/{pack_id}/detail")
+    async def upgrade_offline_map(pack_id: str) -> JSONResponse:
+        try:
+            return start_offline_map_download(offline_maps.queue_full_detail(pack_id))
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except OfflineMapError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.delete("/api/offline-maps/{pack_id}")
     async def delete_offline_map(pack_id: str) -> dict[str, Any]:

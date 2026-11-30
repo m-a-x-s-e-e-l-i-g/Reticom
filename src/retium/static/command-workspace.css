@@ -52,8 +52,8 @@
 .command-canvas .event-head time {font-size:.6875rem;}
 .command-canvas .event-body {font-size:.875rem;line-height:1.5;margin-top:5px;overflow-wrap:anywhere;}
 .command-canvas .event-meta {font-size:.625rem;line-height:1.5;}
-.command-canvas .event-proof {margin-top:6px;}
-.command-canvas .event-proof summary {font-size:.6875rem;color:var(--text-muted);cursor:pointer;}
+.command-canvas .event-proof {margin:0;}
+.command-canvas .event-proof summary {min-height:36px;color:var(--text);}
 .command-canvas .command-comms {flex:none;display:flex;flex-direction:column;border-top:1px solid var(--line-strong)!important;}
 .command-canvas .command-comms>.module-head {display:none;}
 .command-canvas .command-comms-body {display:flex;flex-direction:column;gap:8px;}
@@ -79,7 +79,12 @@
 .command-canvas .task-list {overflow:visible;}
 .command-canvas #workspace-layers {width:380px;}
 .command-canvas #intelPacksPanel {position:static;width:auto;max-height:none;overflow:visible;box-shadow:none;border:0;padding:12px;}
-.command-canvas .intel-packs-head {display:none;}
+.command-canvas #intelPacksPanel {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:8px;}
+.command-canvas #intelPacksPanel > * {grid-column:1 / -1;min-width:0;}
+.command-canvas #intelPacksPanel .map-style-select {grid-area:1 / 1;gap:6px;}
+.command-canvas .intel-packs-head {display:contents;}
+.command-canvas .intel-packs-head > :not([data-active-only]) {display:none;}
+.command-canvas .intel-packs-head [data-active-only] {grid-area:1 / 2;}
 .command-canvas .workspace-dock {position:absolute;bottom:max(16px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:4px;padding:4px;background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius-panel);box-shadow:var(--shadow-panel);max-width:calc(100% - 16px);}
 .command-canvas .workspace-dock button {display:flex;align-items:center;justify-content:center;gap:8px;width:auto;min-width:0;min-height:44px;margin:0;padding:8px 12px;border:0;background:transparent;color:var(--text-muted);font:600 .8125rem var(--font-body);letter-spacing:0;white-space:nowrap;}
 .command-canvas .workspace-dock button[aria-pressed="true"] {background:var(--active-surface);color:var(--signal-strong);}

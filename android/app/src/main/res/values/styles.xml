@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Retium" parent="android:style/Theme.Material.NoActionBar">
+    <style name="Theme.Retium.Base" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowBackground">@color/retium_black</item>
@@ -8,5 +8,8 @@
         <item name="android:navigationBarColor">@color/retium_black</item>
         <item name="android:statusBarColor">@color/retium_black</item>
         <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <style name="Theme.Retium" parent="Theme.Retium.Base">
+        <item name="android:windowBackground">@drawable/field_launch_background</item>
     </style>
 </resources>

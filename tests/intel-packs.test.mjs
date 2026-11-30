@@ -14,6 +14,18 @@ import {DAYLIGHT_HIKING_NAME} from "../src/retium/static/outdoor-map.js";
 import {intelNoteText} from "../src/retium/static/intel-packs.js";
 import {intelLayerWarning} from "../src/retium/static/intel-packs.js";
 
+test("shared mobility layers load regional availability and label the markers parked", () => {
+  const bounds = {west: 4.34, south: 50.84, east: 4.38, north: 50.88};
+  for (const id of ["shared-bikes", "shared-scooters"]) {
+    const layer = {id, enabled: true, source: "GBFS"};
+    assert.match(intelPackUrls(id, bounds, 13)[0], new RegExp(`/intel-packs/${id}\\?`));
+    const html = intelFeatureHtml({properties: {title: "E-bike", source: "Example"}}, layer);
+    assert.match(html, /Parked · available to rent/);
+    assert.doesNotMatch(html, /Estimated|Follow|track/i);
+    assert.equal(intelLayerWarning(layer, {status: "uncovered", note: "No supported GBFS feed in this area."}), "No supported GBFS feed in this area.");
+  }
+});
+
 test("layer picker suppresses routine refresh information but retains actionable failures", () => {
   for (const id of ["flights", "vessels", "military", "gdacs", "elevation", "ahn", "bathymetry", "nightlights", "firms"]) {
     const pack = {id, enabled: true};
@@ -21,7 +33,8 @@ test("layer picker suppresses routine refresh information but retains actionable
     for (const status of ["loading", "waiting", "ready", "cached", "zoom_in"]) {
       for (const count of [0, 20]) assert.equal(intelLayerWarning(pack, {status, features: Array(count), note: "Routine update"}), "");
     }
-    assert.equal(intelLayerWarning(pack, {status: "error", error: "API limit reached"}), "API limit reached");
+    assert.equal(intelLayerWarning(pack, {status: "error", error: "API limit reached"}), "Source unavailable");
+    assert.equal(intelLayerWarning(pack, {status: "stale", fetched_at: Date.now() / 1000 - 720}), "Last update 12 min ago");
     assert.match(intelLayerWarning(pack, {status: "stale"}), /saved data/);
     assert.match(intelLayerWarning({...pack, configured: false}), /Source access/);
     assert.equal(intelLayerWarning({...pack, enabled: false}, {status: "error"}), "");
@@ -134,6 +147,36 @@ test("public transport installs and refreshes reported and estimated vehicle mar
   assert.equal(map.getSource(source).data, empty);
   removeIntelLayers(map, "transit");
   assert.equal(map.getSource(source), undefined);
+});
+
+test("parked vehicle icons stay visible through collisions and their popup uses the reported point", async () => {
+  const map = new FakeMap();
+  const point = feature("parked-bike");
+  point.properties = {...point.properties, kind: "bicycle", observed_at: Date.now() / 1000};
+  const bikes = pack("shared-bikes"), scooters = pack("shared-scooters");
+  const controller = createIntelPacks({fetchImpl: async url => response(url === "/api/intel-packs"
+    ? catalogue([bikes, scooters])
+    : {...empty, status: "fresh", features: url.includes("shared-bikes") ? [point] : []})});
+  let anchor;
+  class Popup {
+    setLngLat(value) { anchor = value; return this; }
+    setHTML() { return this; }
+    addTo() { return this; }
+    remove() {}
+  }
+  try {
+    await controller.ready;
+    controller.attachMap(map, {Popup});
+    await tick();
+    for (const id of ["shared-bikes", "shared-scooters"]) {
+      const {layout} = map.getLayer(`public-intel-${id}-icons`);
+      assert.equal(layout["icon-allow-overlap"], true);
+      assert.equal(layout["icon-ignore-placement"], true);
+    }
+    map.rendered = [{...point, layer: map.getLayer("public-intel-shared-bikes-icons")}];
+    map.emit("click", {point: {x: 4, y: 4}, lngLat: {lng: 4.0001, lat: 51.0001}});
+    assert.deepEqual(anchor, point.geometry.coordinates);
+  } finally { controller.destroy(); }
 });
 
 test("clicking a bus draws its trip and follows new reported fixes until the map is dragged", async () => {
@@ -410,7 +453,7 @@ test("vessel popups show a local thumbnail and escaped attribution only when pre
 });
 
 test("status copy separates missing access, zoom, empty results and stale context", () => {
-  assert.equal(intelStatusText({...pack("firms"), configured: false}, null), "Source access needed below");
+  assert.equal(intelStatusText({...pack("firms"), configured: false}, null), "Source access required in Settings → Data source settings");
   assert.match(intelStatusText(pack("trails"), {status: "zoom_in"}), /Zoom in/);
   assert.match(intelStatusText(pack("gdacs"), {...empty, status: "fresh"}), /No public features in this view/);
   assert.match(intelStatusText(pack("gdacs"), {features: [feature("one")], status: "stale", fetched_at: 1234}), /1 public feature · stale cache/);
@@ -853,9 +896,9 @@ test("UI keeps readable sources, blank password inputs and 44px mobile controls"
   assert.match(css, /prefers-reduced-motion: reduce/);
 });
 
-test("provider key forms live in their own layer and use masked placeholders", () => {
+test("provider key forms live in data source settings and use masked placeholders", () => {
   const js = readFileSync(new URL("../src/retium/static/intel-packs.js", import.meta.url), "utf8");
-  assert.match(js, /data-pack-row="\$\{field.pack\}"/);
+  assert.match(js, /sources\?\.querySelector\("\[data-source-settings\]"\)/);
   assert.match(js, /data-intel-access-form="\$\{key\}"/);
   assert.match(js, /input.placeholder = configured \? catalogue.credential_previews/);
   assert.doesNotMatch(js, /<details class="intel-source-access">/);
@@ -864,7 +907,7 @@ test("provider key forms live in their own layer and use masked placeholders", (
 test("military areas expose a durable current-view download control", () => {
   const source = readFileSync(new URL("../src/retium/static/intel-packs.js", import.meta.url), "utf8");
   assert.match(source, /data-intel-download/);
-  assert.match(source, /SAVE THIS VIEW OFFLINE/);
+  assert.match(source, /Save this view offline/i);
   assert.match(source, /\/api\/intel-packs\/\$\{encodeURIComponent\(id\)\}\/download/);
 });
 

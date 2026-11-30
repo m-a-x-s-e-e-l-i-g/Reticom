@@ -1,8 +1,11 @@
 # Offline walking and driving
 
-Under **User settings → Offline navigation → Download regions**, search for a
-region and download its walking-and-driving graph. Alternatively, expand
-**Import a region file instead** to import a `.retiroute` pack.
+In **User settings → Offline maps & routes**, **Download current view** saves
+the visible vector map through zoom 14, including streets, paths and buildings.
+Closer zooms use those detailed tiles. For an older area, select **Add missing detail**.
+If the estimate exceeds 2,500 tiles, zoom in and save a smaller view.
+
+For offline directions, choose **Import a routing pack** and open a `.retiroute` file.
 Then select a waypoint/person and choose a walking or driving route as usual.
 An **OFFLINE** route label means the graph on this device calculated the route.
 Recalculation uses the same local engine when your position changes.
@@ -13,24 +16,12 @@ Recalculation uses the same local engine when your position changes.
 - **Offline only** never submits route coordinates to an Internet route service.
 - Navigation calculation does not require a team host, Reticulum, or Internet.
   Sharing a calculated route still requires an eventual team connection.
-- Map images and routing data are separate downloads. Save map images in the
+- The map and routing graph are stored separately. Save the visible map in the
   existing Offline maps section. Satellite imagery still requires Internet.
 - Each route must remain inside one pack's bounds; cross-pack routes are not yet
   supported. A regional graph may omit a better detour beyond its boundary.
 - No live traffic, current closures, or guarantee of access/safety. OSM paths and
   restrictions depend on the extract's completeness and age.
-
-**Initial catalogue:** Noord-Brabant (46 MB download / 123 MB installed), Zeeland
-(11 / 28 MB), and Limburg (23 / 59 MB), built from real Geofabrik OSM extracts
-dated 2026-09-06. Sizes use binary MB. This is starter coverage, not a worldwide
-catalogue. Search is local; the list displays source date, download and storage
-sizes, progress, cancellation, retry, installed status and available updates.
-
-**Publication status:** these three packs have been built and tested locally,
-but their public GitHub data releases have not been published. Normal builds
-show **PENDING RELEASE** until a published catalogue is available. The local
-development server can exercise the prepared files using the explicit override
-documented below; this does not make downloads available on another device.
 
 **Not yet shipped:** automatic graph updates, address search, spoken turn-by-turn
 guidance, or offline satellite maps.
@@ -38,22 +29,6 @@ This is local route calculation integrated into Reticom's existing guidance UI,
 not a replacement for a fully featured turn-by-turn navigation application.
 Only import packs built by a trusted source; hashes detect corruption, not who
 published a pack. No example/test region is installed into a user's map.
-
-## Catalogue downloads and updates
-
-The built-in list works without Internet; **Refresh** retrieves an updated list
-from Reticom's fixed GitHub release endpoint. Data packs live in separate dated
-releases, so a phone does not require the Command laptop or a new APK for every
-region update. Catalogue downloads allow only this repository's HTTPS release
-URLs and GitHub's release-asset redirect host. Region files are checked against
-the catalogue's SHA-256 and exact byte size, then validated and installed
-atomically. A failed download/update preserves the existing region.
-
-One download runs at a time. Cancel during download or verification; installation
-finishes atomically. Interrupted downloads offer **Retry** (restart, not byte-range
-resume). Existing graphs remain usable offline. Updates are opt-in; **Refresh**
-does not download new graphs automatically. Native routing and installs are
-serialized, so a route request may briefly wait while a pack is installed.
 
 ## Platforms
 
@@ -85,9 +60,6 @@ PYTHONPATH=src python tools/build-routing-catalogue.py \
 ```
 
 The output contains the packs and `catalogue.json` with actual sizes and hashes.
-For local testing, set `RETICOM_ROUTING_CATALOGUE_DIR` to that absolute output
-directory before starting Reticom. The UI clearly identifies development data.
-Never accept this directory from a browser request.
 
 `.github/workflows/routing-data.yml` provides the same manual build on GitHub
 Actions. Publishing is disabled by default. If deliberately enabled, it creates
@@ -139,10 +111,6 @@ route geometry.
 The API is device-scoped and exists independently of the selected Command team:
 
 - `GET /api/offline-routing` — capability and installed regions.
-- `GET /api/offline-routing/catalogue` — saved/built-in catalogue and progress.
-- `POST /api/offline-routing/catalogue/refresh` — refresh the public list.
-- `POST /api/offline-routing/catalogue/{id}/download` — download a known region.
-- `POST /api/offline-routing/catalogue/cancel` — cancel the active download.
 - `POST /api/offline-routing/import` — binary pack, `application/octet-stream`.
 - `DELETE /api/offline-routing/{id}` — remove a region from this device.
 - `POST /api/offline-routing/route` — JSON `origin`, `target` as `[lon,lat]`, and
@@ -153,11 +121,6 @@ The API is device-scoped and exists independently of the selected Command team:
 
 Unit tests cover validation, corruption, replacement, bounds, profiles, API
 availability without a team, and preventing unwanted online fallback.
-Catalogue tests additionally cover untrusted URLs, partial/corrupt downloads,
-cancellation, unpublished assets, old-cache precedence, replacement quotas and
-restart/retry state. The local UI installed the actual Noord-Brabant pack and
-the native Windows engine calculated both walking and driving routes in Breda.
-
 For a real-engine test, build a pack using the historical Liechtenstein OSM
 fixture in Valhalla's `3.8.3/test/data/liechtenstein-latest.osm.pbf` with bounds
 `9.47 47.045 9.64 47.28`. **This is test data, not a current travel map.** Then:

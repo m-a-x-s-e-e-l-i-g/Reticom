@@ -74,7 +74,13 @@ function segments(points, smooth = true) {
 }
 
 export class TrafficTracks {
-  constructor(pack) { this.pack = pack; this.tracks = new Map(); }
+  constructor(pack) {
+    this.pack = pack;
+    this.tracks = new Map();
+    const aircraft = pack === "flights" || pack === "ogn";
+    this.maxGap = aircraft ? 120 : 600;
+    this.maxSpeed = aircraft ? 1100 : 60;
+  }
   clear() { this.tracks.clear(); }
   prune(now) {
     for (const [key, points] of this.tracks) {
@@ -88,13 +94,13 @@ export class TrafficTracks {
       const p = feature.properties || {}, point = feature.geometry?.coordinates, time = p.position_time, key = trafficKey(feature);
       if (!key || p.traffic_pack !== this.pack || feature.geometry?.type !== "Point" || !Array.isArray(point)
         || !finite(point[0]) || !finite(point[1]) || Math.abs(point[0]) > 180 || Math.abs(point[1]) > 90
-        || !finite(time) || time > now + 30 || now - time > (this.pack === "flights" ? 120 : 600)
+        || !finite(time) || time > now + 30 || now - time > this.maxGap
         || p.estimated || p.display_estimated || p.prediction_seconds > 0) continue;
       const points = this.tracks.get(key) || [], last = points.at(-1);
       if (last && time <= last.time) continue; // Cached/older reports do not grow history.
       const gap = last ? time - last.time : 0;
-      const breakBefore = last && (gap > (this.pack === "flights" ? 120 : 600)
-        || distance(last.point, point) > gap * (this.pack === "flights" ? 1100 : 60) + 100);
+      const breakBefore = last && (gap > this.maxGap
+        || distance(last.point, point) > gap * this.maxSpeed + 100);
       points.push({point: point.slice(0, 2), time, breakBefore: Boolean(breakBefore)});
       if (points.length > TRACK_POINTS) points.splice(0, points.length - TRACK_POINTS);
       // Least-recently-reported eviction bounds memory even while panning widely.
@@ -116,8 +122,8 @@ export class TrafficTracks {
       }
       points = [...merged.values()].sort((a,b) => a.time-b.time).map((fix,index,array) => {
         const previous = array[index-1], gap = previous ? fix.time-previous.time : 0;
-        return {...fix, breakBefore: fix.breakBefore || previous && (gap > (this.pack === "flights" ? 120 : 600)
-          || distance(previous.point,fix.point) > gap*(this.pack === "flights" ? 1100 : 60)+100)};
+        return {...fix, breakBefore: fix.breakBefore || previous && (gap > this.maxGap
+          || distance(previous.point,fix.point) > gap*this.maxSpeed+100)};
       });
     }
     const lines = segments(points);

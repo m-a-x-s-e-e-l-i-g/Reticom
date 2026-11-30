@@ -1,20 +1,21 @@
 // Device-local public traffic. Classification is context, never friend/foe.
 import {TRAFFIC_CACHE_SECONDS} from "./traffic-cache.js?v=20260909-3";
-export const TRAFFIC_IDS = ["flights", "vessels"];
+export const TRAFFIC_IDS = ["flights", "vessels", "ogn"];
 export const TRAFFIC_TYPES = {
   flights: {light: "Light aircraft", small: "Small aircraft", medium: "Medium aircraft", heavy: "Heavy aircraft", helicopter: "Helicopters", glider: "Gliders", balloon: "Balloons / airships", drone: "UAV (reported)", ground: "Ground vehicles", other: "Other", unknown: "Unknown type"},
+  ogn: {glider: "Gliders", hang_glider: "Hang gliders", paraglider: "Paragliders", drone: "Drones / UAVs"},
   vessels: {cargo: "Cargo", tanker: "Tankers", passenger: "Passenger ships", fishing: "Fishing", sailing: "Sailing", pleasure: "Pleasure craft", tug: "Tugs / towing", service: "Service / rescue / law enforcement", high_speed: "High-speed craft", military_restricted: "Military / restricted (AIS 35)", other: "Other", unknown: "Unknown type"},
 };
 export function normalizeTrafficFilters(value = {}) {
   return Object.fromEntries(TRAFFIC_IDS.map(id => {
     const item = value?.[id] || {};
-    return [id, {affiliation: ["all", "military", "commercial", "unknown"].includes(item.affiliation) ? item.affiliation : "all",
+    return [id, {affiliation: id !== "ogn" && ["all", "military", "commercial", "unknown"].includes(item.affiliation) ? item.affiliation : "all",
       type: Object.hasOwn(TRAFFIC_TYPES[id], item.type) ? item.type : "all", query: String(item.query || "").slice(0, 64).trim()}];
   }));
 }
 
 const AIRCRAFT_SHAPES = {light: "prop", small: "small-jet", medium: "airliner", heavy: "widebody", helicopter: "helicopter",
-  glider: "glider", balloon: "balloon", drone: "drone", ground: "ground"};
+  glider: "glider", hang_glider: "glider", paraglider: "paraglider", balloon: "balloon", drone: "drone", ground: "ground"};
 const VESSEL_SHAPES = {cargo: "cargo", tanker: "tanker", passenger: "ferry", fishing: "fishing", sailing: "sailboat",
   pleasure: "yacht", tug: "tug", service: "service", high_speed: "fast-boat", military_restricted: "patrol"};
 const MILITARY_COLOR = "#d5a4ff";
@@ -42,7 +43,8 @@ export function trafficDisplayData(id, data, filters, now = Date.now() / 1000) {
   const selected = normalizeTrafficFilters({[id]: filters})[id], query = selected.query.toLowerCase();
   const features = (data?.features || []).filter(feature => {
     const p = feature.properties || {}, age = now - Number(p.position_time);
-    return feature.geometry?.type === "Point" && p.traffic_pack === id && Number.isFinite(age) && age >= -30 && (age <= TRAFFIC_CACHE_SECONDS || p.traffic_selected === true)
+    const current = id === "ogn" ? age <= 120 : age <= TRAFFIC_CACHE_SECONDS || p.traffic_selected === true;
+    return feature.geometry?.type === "Point" && p.traffic_pack === id && Number.isFinite(age) && age >= -30 && current
       && (selected.affiliation === "all" || p.affiliation === selected.affiliation)
       && (selected.type === "all" || p.traffic_type === selected.type)
       && (!query || [p.title, p.callsign, p.identity, p.registration, p.type_code].some(value => String(value || "").toLowerCase().includes(query)));
@@ -54,7 +56,7 @@ export function trafficDisplayData(id, data, filters, now = Date.now() / 1000) {
     return {...feature, properties: {...p,
       traffic_icon: `${shape}${color}${heading}`,
       traffic_icon_scale: id === "vessels" ? vesselScale(p.length_m) : 1,
-      stale: now - Number(p.position_time) > (id === "flights" ? 45 : 120),
+      stale: now - Number(p.position_time) > (id === "vessels" ? 120 : 45),
       age_seconds: Math.max(0, Math.floor(now - Number(p.position_time))),
     }};
   });
@@ -72,6 +74,7 @@ const PATHS = {
   fighter: "M12 2 14 8 21 17 21 20 15 18 15 21 12 20 9 21 9 18 3 20 3 17 10 8Z",
   helicopter: "M12 5 15 10 15 16 13 18 13 22 11 22 11 18 9 16 9 10Z M3 5H21 M12 2V8 M6 11V18 M18 11V18",
   glider: "M12 3 13 10 23 12V14L13 13V19L16 21 12 20 8 21 11 19V13L1 14V12L11 10Z",
+  paraglider: "M2 12Q2 4 12 4T22 12Q17 9 12 9T2 12Z M4 11L12 18 20 11 M12 18V21",
   balloon: "M12 3C4 3 3 11 8 15L10 18H14L16 15C21 11 20 3 12 3Z M10 20H14V22H10Z",
   drone: "M12 6 15 11 21 14V17L14 15 13 20H11L10 15 3 17V14L9 11Z M8 5H16",
   ground: "M7 6H17V18H7Z M4 8V11 M20 8V11 M4 13V16 M20 13V16",
@@ -116,6 +119,8 @@ const TRANSIT_ICONS = {
   metro: "M5 19V10A7 7 0 0 1 19 10V19 M8 16V9H16V16Z M8 12H16 M10 18H14",
   tram: "M6 18V8H18V18Z M6 13H18 M9 16H10 M14 16H15 M12 8L15 4H9 M9 18L7 21 M15 18L17 21",
   ferry: "M4 14L12 11 20 14 17 18H7Z M7 12V7H17V12 M11 7V4H14 M4 21Q6 18 8 21Q10 18 12 21Q14 18 16 21Q18 18 20 21",
+  bicycle: "M8 16A3 3 0 1 1 2 16A3 3 0 1 1 8 16 M22 16A3 3 0 1 1 16 16A3 3 0 1 1 22 16 M5 16L9 9 12 16H5 M12 16L17 9 M15 5H18L19 16 M7 8H11",
+  scooter: "M8 17A2 2 0 1 1 4 17A2 2 0 1 1 8 17 M21 17A2 2 0 1 1 17 17A2 2 0 1 1 21 17 M8 17H14L17 6H13 M17 6H20",
   vehicle: "M8 7H12V17H16 M8 7A2 2 0 1 1 4 7A2 2 0 1 1 8 7 M20 17A2 2 0 1 1 16 17A2 2 0 1 1 20 17",
 };
 

@@ -73,5 +73,5 @@ def test_notification_shutdown_is_explicit_private_and_cannot_restart_from_onsto
     assert 'stopSelf()' in shutdown
     assert 'getModule("mobile_main").callAttr("stop")' in shutdown
     assert 'Process.killProcess(Process.myPid())' in shutdown
-    for method in ['startNodeService()', 'updateNodeServiceVisibility(boolean foreground)', 'notifyBackgroundTtsVoiceChanged()', 'updateBackgroundAlertPreference(boolean enabled)', 'updateAutomaticLocationPreference(boolean enabled)']:
+    for method in ['startNodeService(boolean retry)', 'updateNodeServiceVisibility(boolean foreground)', 'notifyBackgroundTtsVoiceChanged()', 'updateBackgroundAlertPreference(boolean enabled)', 'updateAutomaticLocationPreference(boolean enabled)']:
         assert f'private void {method} {{\n        if (RetiumNodeService.isShuttingDown()) return;' in activity

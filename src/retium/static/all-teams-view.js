@@ -1,5 +1,6 @@
 import {onLandmarkResolved} from "./report-landmarks.js?v=20260908-2";
 import {allTeamsModel, overviewBounds} from "./all-teams-model.js?v=20261127-1";
+import {positionUpdateLabel} from "./location-filter.js?v=20261130-1";
 import {addDrawingDecorationLayers} from "./map-drawings.js?v=20260905-2";
 import {teamPageUrl} from "./command-teams.js";
 import {HeadingTracker, HeadingOverlay, HeadingConnection} from "./live-heading.js?v=20260905-2";
@@ -177,7 +178,7 @@ export async function startAllTeamsView({mapStyle, initialStyle = "hiking", setS
     map.addControl(new NavigationControl(), "bottom-right");
     map.on("style.load", () => { addLayers(); render(); });
     onMapReady?.(map, Popup);
-    map.on("movestart", (event) => { if (event.originalEvent) framed = true; });
+    map.on("movestart", (event) => { if (event.originalEvent || event.mapSearch) framed = true; });
     map.on("error", event => { if (event.sourceId !== HIKING_RELIEF) $("allTeamsMapStatus").textContent = "Some map detail could not load. Saved team reports remain available."; });
     map.on("click", (event) => {
       if (!map.getLayer("all-team-points")) return;
@@ -186,9 +187,10 @@ export async function startAllTeamsView({mapStyle, initialStyle = "hiking", setS
       const p = feature.properties;
       popup?.remove();
       popupId = feature.id;
+      const updated = p.kind === "operator" ? positionUpdateLabel(p.observedAt) : stamp(Number(p.observedAt));
       popup = new Popup({maxWidth: "280px"}).setLngLat(event.lngLat).setHTML(`
         <div class="overview-popup"><small style="color:${escape(p.teamColor)}">${escape(p.teamName)}</small><strong>${escape(p.label)}</strong>
-        <p>${escape(p.description)}</p><small>${p.stale ? "LAST KNOWN · " : ""}${escape(stamp(Number(p.observedAt)))}</small>
+        <p>${escape(p.description)}</p><small>${p.stale ? "LAST KNOWN · " : ""}${escape(updated)}</small>
         <a href="${escape(p.hosting ? urlFor(p.teamId) : urlFor("none"))}">${p.hosting ? "OPEN TEAM →" : "MANAGE TEAM →"}</a></div>`).addTo(map);
     });
   } catch {

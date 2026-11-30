@@ -116,7 +116,7 @@ export class HeadingConnection {
     this.socket = null; this.ready = false; this.sent = false; this.lastSent = 0; this.retryAt = 0; this.period = 100;
     this.probe = null; this.probeId = 0; this.lastProbe = -Infinity;
     this.timer = setInterval(() => this.tick(), 100);
-    this.onVisibility = () => this.tick(); this.onHide = () => this.close();
+    this.onVisibility = () => { if (this.timer !== null) this.tick(); }; this.onHide = () => this.close();
     document.addEventListener("visibilitychange", this.onVisibility);
     window.addEventListener("pagehide", this.onHide);
   }
@@ -124,6 +124,16 @@ export class HeadingConnection {
     clearInterval(this.timer); this.close();
     document.removeEventListener("visibilitychange", this.onVisibility);
     window.removeEventListener("pagehide", this.onHide);
+  }
+  setPaused(paused) {
+    if (paused && this.timer !== null) {
+      clearInterval(this.timer);
+      this.timer = null;
+      this.close();
+    } else if (!paused && this.timer === null) {
+      this.timer = setInterval(() => this.tick(), 100);
+      this.tick();
+    }
   }
   close() {
     if (this.socket) { this.socket.close(); this.socket = null; }

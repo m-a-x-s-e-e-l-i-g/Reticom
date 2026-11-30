@@ -1407,6 +1407,7 @@ class FieldSender:
         if self.gateway_hash is not None:
             self._load_host_directory()
         self.last_delivery: dict[str, Any] | None = None
+        self.last_host_response = float("-inf")
         self.membership_status = "unknown"
         self.live_callback = live_callback
         self._live_connect_lock = threading.Lock()
@@ -1440,6 +1441,7 @@ class FieldSender:
             self.gateway_hash = parsed
             self._load_host_directory()
             self.last_delivery = None
+            self.last_host_response = float("-inf")
             self.membership_status = "unknown"
             self.membership_admin = False
             self.command_requests_supported = True
@@ -1462,6 +1464,7 @@ class FieldSender:
             self.membership_status = "unknown"
             self.membership_admin = False
             self.last_delivery = None
+            self.last_host_response = float("-inf")
 
     def _emit_live(self, frame: dict[str, Any]) -> None:
         if self.live_callback is not None:
@@ -1741,6 +1744,7 @@ class FieldSender:
         for candidate in candidates:
             try:
                 result = rpc(self.identity, candidate, path, data, timeout=min(timeout, 5) if len(candidates)>1 else timeout, max_response_size=max_response_size)
+                self.last_host_response = time.monotonic()
                 if self.host_directory:
                     self.host_directory.active = candidate
                 return result

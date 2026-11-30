@@ -21,7 +21,7 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 FLIGHT_TYPES = ("light", "small", "medium", "heavy", "helicopter", "glider", "balloon", "drone", "ground", "other", "unknown")
 VESSEL_TYPES = ("cargo", "tanker", "passenger", "fishing", "sailing", "pleasure", "tug", "service", "high_speed", "military_restricted", "other", "unknown")
 AFFILIATIONS = ("all", "military", "commercial", "unknown")
-TRAFFIC_IDS = ("flights", "vessels")
+TRAFFIC_IDS = ("flights", "vessels", "ogn")
 
 
 def personal_flight_fallback_enabled():
@@ -45,6 +45,9 @@ TRAFFIC_PACKS = [
     {"id": "flights", "title": "Live aircraft", "source": "ADSB.lol", "source_url": "https://www.adsb.lol/docs/open-data/api/",
      "attribution": "ADSB.lol contributors · ODbL", "description": "Public aircraft positions, heading and altitude. Incomplete coverage; not an air-traffic safety service.",
      "min_zoom": 6, "ttl_seconds": 10, "credential_fields": []},
+    {"id": "ogn", "title": "Gliders & drones", "source": "Open Glider Network", "source_url": "https://www.glidernet.org/ogn-data-usage/",
+     "attribution": "Open Glider Network contributors · ODbL", "description": "Live gliders, hang gliders, paragliders and drones where OGN receivers have coverage.",
+     "min_zoom": 6, "ttl_seconds": 15, "credential_fields": []},
     {"id": "vessels", "title": "Live boats & ships", "source": "Open Waters AIS", "source_url": "https://openwaters.io/ais/",
      "description": "Public AIS positions. Uses AISStream when configured, with Open Waters AIS and optional AISHub fallback.",
      "min_zoom": 6, "ttl_seconds": 5, "credential_fields": []},
@@ -72,7 +75,8 @@ def validate_traffic_filters(value):
     if not isinstance(value, dict) or set(value) - set(TRAFFIC_IDS):
         raise ValueError("Choose aircraft or vessel filters")
     result = {}
-    for key, types in (("flights", FLIGHT_TYPES), ("vessels", VESSEL_TYPES)):
+    for key, types in (("flights", FLIGHT_TYPES), ("vessels", VESSEL_TYPES),
+                       ("ogn", ("glider", "hang_glider", "paraglider", "drone"))):
         item = value.get(key, {})
         if not isinstance(item, dict) or set(item) - {"affiliation", "type", "query"}:
             raise ValueError("Use classification, type and callsign/name filters")
@@ -81,7 +85,7 @@ def validate_traffic_filters(value):
             raise ValueError("Choose an available traffic classification and type")
         if not isinstance(query, str) or len(query) > 64 or any(ord(char) < 32 for char in query):
             raise ValueError("Search traffic with at most 64 printable characters")
-        result[key] = {"affiliation": affiliation, "type": kind, "query": query.strip()}
+        result[key] = {"affiliation": "all" if key == "ogn" else affiliation, "type": kind, "query": query.strip()}
     return result
 
 
@@ -173,10 +177,10 @@ class _NoRedirect(HTTPRedirectHandler):
         raise ValueError("Aircraft provider redirected")
 
 
-def fetch_traffic_json(url, user_agent):
+def fetch_traffic_json(url, user_agent, *, max_bytes=4_000_000):
     with build_opener(_NoRedirect()).open(Request(url, headers={"User-Agent": user_agent}), timeout=12) as response:
-        data = response.read(4_000_001)
-        if len(data) > 4_000_000:
+        data = response.read(max_bytes + 1)
+        if len(data) > max_bytes:
             raise ValueError("Traffic response too large")
         return json.loads(data)
 
@@ -511,7 +515,9 @@ class LiveTraffic:
         self.flight_capped = False
         self.flight_error = None
         self.aircraft_profiles = OrderedDict()
+        from .ogn import OgnTraffic
         from .traffic_history import TrafficHistory
+        self.ogn = OgnTraffic(lambda: not self.closed and self.store.is_enabled("ogn"), clock)
         self.history = TrafficHistory(store.directory / "traffic-history.sqlite3", clock=clock)
         self.route_cache = OrderedDict()
         self.route_lock = asyncio.Lock()
@@ -533,6 +539,8 @@ class LiveTraffic:
         enabled, keys = self.access()
         if not enabled or keys != self.ais_keys:
             await self.stop_vessels()
+        if not self.store.is_enabled("ogn"):
+            self.ogn.clear()
         if not self.store.is_enabled("flights"):
             self.flight_data = []
             self.flight_views.clear()
@@ -555,6 +563,7 @@ class LiveTraffic:
         if self.closed:
             return
         self.closed = True
+        self.ogn.clear()
         await self.stop_vessels()
         self.history.close()
 
@@ -563,7 +572,7 @@ class LiveTraffic:
 
     async def route(self, pack, identity):
         from .traffic_history import valid_identity, fetch_trace, aircraft_trace
-        if pack not in TRAFFIC_IDS or not valid_identity(pack, identity):
+        if pack not in ("flights", "vessels") or not valid_identity(pack, identity):
             raise ValueError("Choose a valid aircraft or vessel")
         if self.closed or not self.store.is_enabled(pack):
             raise ValueError("Enable this traffic layer to view its route")
@@ -651,6 +660,10 @@ class LiveTraffic:
             if not queries:
                 return {**empty, "status": "zoom_in", "note": f"Zoom in: aircraft coverage is limited to {MAX_FLIGHT_QUERIES} regional requests."}
             return await self.flights(bounds, empty, queries, client)
+        if pack_id == "ogn":
+            if not vessel_view_allowed(bounds):
+                return {**empty, "status": "zoom_in", "note": "Zoom in to load regional OGN positions."}
+            return await self.ogn.load(bounds, empty)
         if not vessel_view_allowed(bounds):
             self.release(client)
             return {**empty, "status": "zoom_in", "note": "Zoom in: vessel coverage is limited to a large regional view."}

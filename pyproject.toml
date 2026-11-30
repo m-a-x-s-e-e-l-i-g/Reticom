@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "retium"
-version = "0.5.0"
+version = "0.6.0"
 description = "Map-first field coordination over Reticulum"
 requires-python = ">=3.11"
 dependencies = [
@@ -30,7 +30,7 @@ offline-routing = ["pyvalhalla==3.8.3; python_version >= '3.12'"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-retium = ["routing-defaults.json", "routing-catalogue.json", "static/**/*"]
+retium = ["routing-defaults.json", "static/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

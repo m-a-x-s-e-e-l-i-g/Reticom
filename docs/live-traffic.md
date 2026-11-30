@@ -17,6 +17,18 @@ For personal, non-commercial use, set `RETICOM_ADSB_FI_PERSONAL=1` to enable the
 
 **Military** means the provider's database military flag (`dbFlags & 1`), as documented by [readsb](https://github.com/wiedehopf/readsb/blob/dev/README-json.md). **Commercial / airline (estimated)** uses a medium/heavy aircraft category and an airline-style callsign; it is explicitly not verified ownership. A missing military flag does not establish civilian status. Other records remain unknown. Aircraft positions fade after 45 seconds and disappear after 2 minutes without a new position report. Altitude is barometric, converted from feet to metres—not height above the terrain.
 
+## Open Glider Network
+
+Open **Map layers → Live aircraft → Gliders & drones** and turn on **Show Open Glider Network**. Zoom to a regional view and pick a type to filter glider, hang glider, paraglider and drone/UAV positions. The layer reads [Open Glider Network](https://www.glidernet.org/) without an API key. Coverage depends on participating receivers and trackers.
+
+Select a marker for its reported altitude, speed, climb or sink rate and recent track. Public registrations appear when provided by OGN. Anonymous targets use the provider's public marker ID. Positions expire after two minutes and recent tracks are held in memory, following the [OGN data usage rules](https://www.glidernet.org/ogn-data-usage/).
+
+## Shared bicycles and e-scooters
+
+Open **Map layers → Public transport → Shared bikes & e-scooters** and zoom to city streets. **Parked shared bicycles** and **Parked shared e-scooters** are off by default. Public [GBFS availability feeds](https://gbfs.org/documentation/reference/#vehicle_statusjson) exclude active rentals. Markers show available vehicles as a current snapshot, with no route history.
+
+Availability coverage includes Bolt in Brussels, Liverpool and Oslo, Dott in Berlin, Brussels and Paris, and Lime in Chicago, Lille and Rotterdam. Rotterdam uses the public CROW Dashboard Deelmobiliteit feed. These feeds are available without an API key. [Bolt data licence](https://bolt.eu/en/legal/micromobility/security-gbfs-license/) · [Dott public feed](https://mobilitydatabase.org/feeds/gbfs/gbfs-dott-brussels) · [Lime GBFS terms](https://www.li.me/gbfs-terms) · [CROW Available Vehicles API](https://docs.dashboarddeelmobiliteit.nl/api_docs/available_vehicles/).
+
 ## Vessel access and classification
 
 Enable **Live boats & ships** to get regional snapshots from [Open Waters AIS](https://openwaters.io/ais/) without an account or key. Its anonymous tier is for personal use. If you save an [AISStream key](https://aisstream.io/documentation) in Map layers, Reticom prefers that stream and falls back to Open Waters if it fails or stops sending positions.

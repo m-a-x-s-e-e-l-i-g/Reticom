@@ -248,6 +248,7 @@ Reticom is transport-aware but transport-agnostic: the application creates the s
 
 3. **Find any valid Reticulum path**
    - Same-LAN devices can discover paths through AutoInterface.
+   - Nearby Field devices can connect over Bluetooth Low Energy without Wi-Fi or cellular reception.
    - Remote devices can route through configured/community TCP transports over 4G/5G or fixed Internet.
    - LoRa/RNode uses the same application events when a compatible `RNodeInterface` and reachable path are configured.
    - Reticulum chooses the path; the UI does not need a different workflow for every bearer.
@@ -333,6 +334,7 @@ Comparison references: [official TAK overview](https://tak.gov/), [official TAK 
 - Windows development uses a real `TCPClientInterface → TCPServerInterface` carrier at `127.0.0.1:4242`; it does not shortcut events between the two HTTP UIs.
 - Separate devices use AutoInterface on reachable Ethernet/Wi-Fi and configured TCP or radio paths beyond the LAN.
 - Android includes a multi-region community bootstrap pool; **Advanced Network** accepts a trusted custom node.
+- On Android 12 and later, Bluetooth fallback is on by default. Allow Nearby devices when Android asks and leave Bluetooth on. A Field phone hosting the team advertises while Reticom is running. A nearby phone discovers it automatically when the normal Reticulum connection is unavailable. Use the existing team join and approval flow for new members. The connection panel has a **Bluetooth fallback** control to turn the feature off.
 - Network events expose verified sender identity, packet hash, delivery proof and receiving interface.
 - Application deletions use signed tombstones.
 - Command is a trusted mailbox/relay for offline recipients.
@@ -347,7 +349,7 @@ Current prototype limits:
 - Backup replication is asynchronous; the latest disconnected changes may be missing during takeover.
 - The original owner is still required for new membership approvals.
 - Formal group rekeying, managed key recovery and production deployment hardening remain outside this prototype.
-- Native Bluetooth proximity requires a real Reticulum-capable bearer; it is not simulated.
+- Bluetooth fallback supports one nearby Field phone per host at a time. It retries after a disconnect when the usual connection is unavailable.
 - Satellite imagery is online-only.
 - Reticom does not provide CoT/TAK interoperability, video streaming or the breadth of ATAK's plugin ecosystem.
 
@@ -503,8 +505,8 @@ Android changes also require a real build, `adb install -r` and physical-device 
 Push an unused `vMAJOR.MINOR.PATCH` tag. GitHub Actions builds versioned Android and Windows packages in parallel, runs browser/Python tests and the frozen Windows backend smoke test, then publishes both binaries and SHA-256 files together.
 
 ```powershell
-git tag v0.5.0
-git push origin v0.5.0
+git tag v0.6.0
+git push origin v0.6.0
 ```
 
 The tag sets Android `versionName`; `versionCode = major × 1000000 + minor × 1000 + patch`. Never reuse a release tag.

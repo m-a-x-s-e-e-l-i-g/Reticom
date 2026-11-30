@@ -9,6 +9,18 @@ export function locationTime(event) {
   return recorded && received ? Math.min(recorded, received) : recorded || received;
 }
 
+const relativeTime = new Intl.RelativeTimeFormat("en");
+
+export function positionUpdateLabel(timestamp, now = Date.now() / 1000) {
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return "Position update time unavailable";
+  const age = Math.max(0, now - timestamp);
+  if (age < 5) return "Position updated just now";
+  for (const [unit, seconds] of [["day", 86400], ["hour", 3600], ["minute", 60]]) {
+    if (age >= seconds) return `Position updated ${relativeTime.format(-Math.floor(age / seconds), unit)}`;
+  }
+  return `Position updated ${relativeTime.format(-Math.floor(age), "second")}`;
+}
+
 export function locationAccuracy(event) {
   const accuracy = Number(event.accuracy);
   return Number.isFinite(accuracy) && accuracy > 0 ? accuracy : MAX_AUTOMATIC_ACCURACY_METERS;
@@ -20,8 +32,8 @@ export function distanceMeters(first, second) {
   const lat2 = second[1] * radians;
   const deltaLat = (second[1] - first[1]) * radians;
   const deltaLon = (second[0] - first[0]) * radians;
-  const haversine = Math.sin(deltaLat / 2) ** 2
-    + Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLon / 2) ** 2;
+  const haversine = Math.min(1, Math.sin(deltaLat / 2) ** 2
+    + Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLon / 2) ** 2);
   return EARTH_RADIUS_METERS * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
 }
 

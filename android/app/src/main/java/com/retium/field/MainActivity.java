@@ -3,13 +3,13 @@ package com.retium.field;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.KeyguardManager;
 import android.content.Intent;
 import android.content.BroadcastReceiver;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
 import android.graphics.Insets;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
@@ -31,7 +31,9 @@ import android.speech.tts.Voice;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.Surface;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
@@ -43,6 +45,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.ValueCallback;
 import android.widget.FrameLayout;
+import android.widget.TextView;
+import android.widget.Toast;
 
 import com.google.mlkit.vision.barcode.common.Barcode;
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanner;
@@ -55,6 +59,7 @@ import org.json.JSONObject;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -69,9 +74,19 @@ public final class MainActivity extends Activity {
     private static final int PERMISSIONS_REQUEST = 8143;
     private static final int MICROPHONE_PERMISSION_REQUEST = 8144;
     private static final int ROUTING_FILE_REQUEST = 8145;
+    private static final int BLUETOOTH_PERMISSION_REQUEST = 8146;
+    private static final String BLUETOOTH_PERMISSION_PROMPTED = "bluetooth-permission-prompted";
+    private static final long NODE_STARTUP_TIMEOUT_MS = 60_000;
+    private static final long WORKSPACE_STARTUP_TIMEOUT_MS = 20_000;
     private ValueCallback<Uri[]> pendingFileChooser;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WebView webView;
+    private View startupScreen;
+    private TextView startupStatus;
+    private boolean startupStarted;
+    private boolean openingWorkspace;
+    private long workspaceLoadId;
+    private final Runnable workspaceTimeout = () -> showStartupError(R.string.startup_workspace_failed);
     private boolean locationForeground;
     private String locationMode = "idle";
     private GmsBarcodeScanner qrScanner;
@@ -102,16 +117,32 @@ public final class MainActivity extends Activity {
             finishAndRemoveTask();
             return;
         }
-        getWindow().setStatusBarColor(Color.rgb(9, 13, 10));
-        getWindow().setNavigationBarColor(Color.rgb(9, 13, 10));
-        startNodeService();
-        requestFieldPermissions();
-        configureQrScanner();
-        configureWebView();
-        registerHardwarePttReceiver();
-        configureCompass();
-        configureTextToSpeech();
-        waitForNode(0);
+        FrameLayout container = createStartupScreen();
+        container.getViewTreeObserver().addOnDrawListener(new ViewTreeObserver.OnDrawListener() {
+            private boolean posted;
+
+            @Override
+            public void onDraw() {
+                if (posted) return;
+                posted = true;
+                container.post(() -> {
+                    container.getViewTreeObserver().removeOnDrawListener(this);
+                    if (isFinishing() || isDestroyed() || RetiumNodeService.isShuttingDown()) return;
+                    startupStarted = true;
+                    startNodeService(false);
+                    configureWebView(container);
+                    requestFieldPermissions();
+                    configureQrScanner();
+                    registerHardwarePttReceiver();
+                    configureCompass();
+                    if (compassForeground) startCompass();
+                    configureTextToSpeech();
+                    updateLocationUi();
+                    waitForNode(SystemClock.uptimeMillis() + NODE_STARTUP_TIMEOUT_MS);
+                });
+            }
+        });
+        setContentView(container);
     }
 
     @Override
@@ -121,13 +152,15 @@ public final class MainActivity extends Activity {
         locationForeground = true;
         updateLocationUi();
         startCompass();
-        updateNodeServiceVisibility(true);
+        if (startupStarted) updateNodeServiceVisibility(true);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         if (RetiumNodeService.isShuttingDown()) return;
+        BluetoothTransport bluetooth = RetiumNodeService.bluetoothTransport();
+        if (bluetooth != null) bluetooth.refreshPermissions();
         compassForeground = true;
         startCompass();
     }
@@ -153,7 +186,7 @@ public final class MainActivity extends Activity {
         locationForeground = false;
         updateLocationUi();
         stopCompass();
-        updateNodeServiceVisibility(false);
+        if (startupStarted) updateNodeServiceVisibility(false);
         super.onStop();
     }
 
@@ -168,6 +201,7 @@ public final class MainActivity extends Activity {
             pendingFileChooser = null;
         }
         handler.removeCallbacksAndMessages(null);
+        if (startupScreen != null) startupScreen.animate().cancel();
         if (pendingAudioPermissionRequest != null) {
             pendingAudioPermissionRequest.deny();
             pendingAudioPermissionRequest = null;
@@ -185,11 +219,13 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    private void startNodeService() {
+    private void startNodeService(boolean retry) {
         if (RetiumNodeService.isShuttingDown()) return;
+        if (retry) RetiumNodeService.startupMessage = R.string.startup_runtime;
         Intent service = new Intent(this, RetiumNodeService.class)
                 .setAction(BackgroundAlertController.ACTION_APP_VISIBILITY)
-                .putExtra(BackgroundAlertController.EXTRA_APP_FOREGROUND, true);
+                .putExtra(BackgroundAlertController.EXTRA_APP_FOREGROUND, locationForeground)
+                .putExtra(RetiumNodeService.EXTRA_RETRY_STARTUP, retry);
         startForegroundService(service);
     }
 
@@ -338,6 +374,13 @@ public final class MainActivity extends Activity {
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             needed.add(Manifest.permission.POST_NOTIFICATIONS);
         }
+        SharedPreferences activitySettings = getPreferences(MODE_PRIVATE);
+        if (BluetoothTransport.isSupported(this) && BluetoothTransport.isEnabled(this)
+                && !BluetoothTransport.hasPermissions(this)
+                && !activitySettings.getBoolean(BLUETOOTH_PERMISSION_PROMPTED, false)) {
+            needed.addAll(Arrays.asList(BluetoothTransport.PERMISSIONS));
+            activitySettings.edit().putBoolean(BLUETOOTH_PERMISSION_PROMPTED, true).apply();
+        }
         if (!needed.isEmpty()) {
             requestPermissions(needed.toArray(new String[0]), PERMISSIONS_REQUEST);
         }
@@ -352,10 +395,49 @@ public final class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == PERMISSIONS_REQUEST) {
             updateNodeServiceVisibility(locationForeground);
+            BluetoothTransport bluetooth = RetiumNodeService.bluetoothTransport();
+            if (bluetooth != null) bluetooth.refreshPermissions();
         }
         if (requestCode == PERMISSIONS_REQUEST || requestCode == MICROPHONE_PERMISSION_REQUEST) {
             resolvePendingAudioPermissionRequest();
         }
+        if (requestCode == BLUETOOTH_PERMISSION_REQUEST) {
+            BluetoothTransport bluetooth = RetiumNodeService.bluetoothTransport();
+            if (bluetooth != null && BluetoothTransport.hasPermissions(this)) {
+                bluetooth.setEnabled(true);
+                Toast.makeText(this, "Bluetooth fallback enabled.", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Allow Nearby devices in Android app settings to use Bluetooth fallback.", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void showBluetoothFallback() {
+        String url = webView == null ? null : webView.getUrl();
+        if (url == null || !isLocalOrigin(Uri.parse(url)) || isFinishing()) return;
+        BluetoothTransport bluetooth = RetiumNodeService.bluetoothTransport();
+        if (bluetooth == null) return;
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Bluetooth fallback");
+        if (!BluetoothTransport.isSupported(this)) {
+            dialog.setMessage("Bluetooth fallback requires Android 12 or later and Bluetooth Low Energy.")
+                    .setPositiveButton("Close", null);
+        } else if (bluetooth.isEnabled() && BluetoothTransport.hasPermissions(this)) {
+            dialog.setMessage("Field can connect automatically to a nearby team host. Keep Bluetooth on.")
+                    .setPositiveButton("Close", null)
+                    .setNegativeButton("Turn off", (d, which) -> bluetooth.setEnabled(false));
+        } else {
+            dialog.setMessage("Find a nearby Field team host over Bluetooth when your usual connection is unavailable.")
+                    .setPositiveButton(bluetooth.isEnabled() ? "Allow Nearby devices" : "Turn on", (d, which) -> {
+                        if (BluetoothTransport.hasPermissions(this)) {
+                            bluetooth.setEnabled(true);
+                            Toast.makeText(this, "Bluetooth fallback enabled.", Toast.LENGTH_SHORT).show();
+                        } else {
+                            requestPermissions(BluetoothTransport.PERMISSIONS, BLUETOOTH_PERMISSION_REQUEST);
+                        }
+                    })
+                    .setNegativeButton("Cancel", null);
+        }
+        dialog.show();
     }
 
     private void configureQrScanner() {
@@ -366,13 +448,9 @@ public final class MainActivity extends Activity {
         qrScanner = GmsBarcodeScanning.getClient(this, options);
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private void configureWebView() {
-        webView = new WebView(this);
-        webView.setBackgroundColor(Color.rgb(9, 13, 10));
-        clearWebCacheAfterUpgrade();
+    private FrameLayout createStartupScreen() {
         FrameLayout container = new FrameLayout(this);
-        container.setBackgroundColor(Color.rgb(9, 13, 10));
+        container.setBackgroundColor(getColor(R.color.retium_black));
         container.setOnApplyWindowInsetsListener((view, windowInsets) -> {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 int handled = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
@@ -389,15 +467,27 @@ public final class MainActivity extends Activity {
             );
             return windowInsets;
         });
-        container.addView(
-                webView,
-                new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                )
-        );
-        setContentView(container);
+        startupScreen = getLayoutInflater().inflate(R.layout.field_startup, container, false);
+        startupStatus = startupScreen.findViewById(R.id.startup_status);
+        startupScreen.findViewById(R.id.startup_retry).setOnClickListener(button -> {
+            button.setVisibility(View.GONE);
+            startupScreen.findViewById(R.id.startup_progress).setVisibility(View.VISIBLE);
+            startupStatus.setText(R.string.startup_runtime);
+            startNodeService(true);
+            waitForNode(SystemClock.uptimeMillis() + NODE_STARTUP_TIMEOUT_MS);
+        });
+        container.addView(startupScreen);
+        return container;
+    }
 
+    @SuppressLint("SetJavaScriptEnabled")
+    private void configureWebView(FrameLayout container) {
+        webView = new WebView(this);
+        webView.setBackgroundColor(getColor(R.color.retium_black));
+        webView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        clearWebCacheAfterUpgrade();
+        container.addView(webView, 0, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -483,13 +573,6 @@ public final class MainActivity extends Activity {
                 );
             }
         });
-        webView.loadDataWithBaseURL(
-                null,
-                "<html><body style='margin:0;background:#090d0a;color:#82936f;display:grid;place-items:center;height:100vh;font:12px monospace;letter-spacing:.12em'>STARTING RETICULUM…</body></html>",
-                "text/html",
-                "UTF-8",
-                null
-        );
     }
 
     private boolean isLocalOrigin(Uri origin) {
@@ -654,13 +737,17 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void waitForNode(int attempt) {
+    private void waitForNode(long deadline) {
         if (RetiumNodeService.isShuttingDown() || isFinishing() || isDestroyed()) return;
+        int message = RetiumNodeService.startupMessage;
+        if (message != R.string.startup_node_failed && !startupStatus.getText().equals(getText(message))) {
+            startupStatus.setText(message);
+        }
         new Thread(() -> {
             boolean ready = false;
             try {
                 HttpURLConnection connection = (HttpURLConnection)
-                        new URL(LOCAL_URL + "api/state").openConnection();
+                        new URL(LOCAL_URL + "api/health").openConnection();
                 connection.setConnectTimeout(500);
                 connection.setReadTimeout(500);
                 ready = connection.getResponseCode() == 200;
@@ -672,20 +759,52 @@ public final class MainActivity extends Activity {
             handler.post(() -> {
                 if (RetiumNodeService.isShuttingDown() || isFinishing() || isDestroyed()) return;
                 if (nodeReady) {
+                    startupStatus.setText(R.string.startup_workspace);
+                    openingWorkspace = true;
+                    workspaceLoadId++;
+                    handler.postDelayed(workspaceTimeout, WORKSPACE_STARTUP_TIMEOUT_MS);
                     webView.loadUrl(LOCAL_URL);
-                } else if (attempt < 120) {
-                    handler.postDelayed(() -> waitForNode(attempt + 1), 500);
+                } else if (RetiumNodeService.startupMessage != R.string.startup_node_failed
+                        && SystemClock.uptimeMillis() < deadline) {
+                    handler.postDelayed(() -> waitForNode(deadline), 500);
                 } else {
-                    webView.loadDataWithBaseURL(
-                            null,
-                            "<html><body style='margin:0;background:#090d0a;color:#b5816d;padding:32px;font:14px sans-serif'>Reticulum did not start. Close and reopen Reticom, then inspect Android system logs if this repeats.</body></html>",
-                            "text/html",
-                            "UTF-8",
-                            null
-                    );
+                    showStartupError(R.string.startup_node_failed);
                 }
             });
         }, "retium-health").start();
+    }
+
+    private void showStartupError(int message) {
+        openingWorkspace = false;
+        handler.removeCallbacks(workspaceTimeout);
+        webView.stopLoading();
+        startupStatus.setText(message);
+        startupScreen.findViewById(R.id.startup_progress).setVisibility(View.GONE);
+        startupScreen.findViewById(R.id.startup_retry).setVisibility(View.VISIBLE);
+    }
+
+    private void finishWorkspaceStartup(boolean ready) {
+        if (!openingWorkspace || isFinishing() || isDestroyed()) return;
+        String url = webView.getUrl();
+        if (url == null || !isLocalOrigin(Uri.parse(url))) return;
+        if (!ready) {
+            showStartupError(R.string.startup_workspace_failed);
+            return;
+        }
+        webView.postVisualStateCallback(workspaceLoadId, new WebView.VisualStateCallback() {
+            @Override
+            public void onComplete(long loadId) {
+                if (!openingWorkspace || loadId != workspaceLoadId || isFinishing() || isDestroyed()) return;
+                openingWorkspace = false;
+                handler.removeCallbacks(workspaceTimeout);
+                startupScreen.animate().alpha(0f).setDuration(180).withEndAction(() -> {
+                    ((ViewGroup) startupScreen.getParent()).removeView(startupScreen);
+                    startupScreen = null;
+                    startupStatus = null;
+                    webView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+                }).start();
+            }
+        });
     }
 
     @Override
@@ -725,6 +844,27 @@ public final class MainActivity extends Activity {
     }
 
     private final class AndroidBridge {
+        @JavascriptInterface
+        public void workspaceStartupStage(String stage) {
+            runOnUiThread(() -> {
+                if (!openingWorkspace || isFinishing() || isDestroyed()) return;
+                String url = webView.getUrl();
+                if (url == null || !isLocalOrigin(Uri.parse(url))) return;
+                if ("team".equals(stage)) startupStatus.setText(R.string.startup_team);
+                if ("map".equals(stage)) startupStatus.setText(R.string.startup_map);
+            });
+        }
+
+        @JavascriptInterface
+        public void finishWorkspaceStartup(boolean ready) {
+            runOnUiThread(() -> MainActivity.this.finishWorkspaceStartup(ready));
+        }
+
+        @JavascriptInterface
+        public void openBluetoothFallback() {
+            runOnUiThread(MainActivity.this::showBluetoothFallback);
+        }
+
         @JavascriptInterface
         public boolean isHeadingScreenActive() {
             return headingForeground();

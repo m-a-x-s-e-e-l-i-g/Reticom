@@ -135,6 +135,13 @@ def decode_vehicles(payload, key, now):
                   "trip": _wire_text(trip, 1), "route": route, "vehicle": label or identity,
                   "mode": mode, "estimated": False,
                   "source": agency, "source_url": url, "feed": key}
+        speed, bearing = _wire_float(position, 5), _wire_float(position, 3)
+        if speed is not None and 0 <= speed <= 125:
+            report["speed_knots"] = speed * 3600 / 1852
+        if bearing is not None and 0 <= bearing < 360:
+            report["course"] = bearing
+        if row.get(4) == 1:  # GTFS-RT STOPPED_AT
+            report["speed_knots"] = 0
         if key == "hsl":
             report["hsl_run"] = (_wire_text(trip, 3), _wire_text(trip, 2)[:5], route)
         previous = vehicles.get(identity)
@@ -160,20 +167,33 @@ def _epoch(value):
         return None
 
 
-def _route_position(points, ratio):
+def _route_window(points, start, end, now):
+    """Only send the part of this timed segment needed between map polls."""
     if not points:
-        return None
+        return []
     legs = []
+    total = 0
     for (x, y), (lon, lat) in zip(points, points[1:]):
         dx = (lon - x + 180) % 360 - 180
-        legs.append((math.hypot(dx * math.cos(math.radians((y + lat) / 2)), lat - y), dx))
-    remaining = sum(length for length, _ in legs) * ratio
-    for (x, y), (_, lat), (length, dx) in zip(points, points[1:], legs):
-        if length and remaining <= length:
-            step = remaining / length
-            return [(x + dx * step + 180) % 360 - 180, y + (lat - y) * step]
-        remaining -= length
-    return points[-1]
+        length = math.hypot(dx * math.cos(math.radians((y + lat) / 2)), lat - y)
+        if length:
+            legs.append((total, length, x, y, dx, lat - y))
+            total += length
+    if not total:
+        return [[0, *points[0]]]
+    horizon = min(15, end - now)
+    window = []
+    for offset, length, x, y, dx, dy in legs:
+        begin = start + (end - start) * offset / total - now
+        finish = start + (end - start) * (offset + length) / total - now
+        if finish <= 0 or finish <= begin:
+            continue
+        for t in ([0] if not window else []) + [min(finish, horizon)]:
+            ratio = max(0, min(1, (t - begin) / (finish - begin)))
+            window.append([t, (x + dx * ratio + 180) % 360 - 180, y + dy * ratio])
+        if finish >= horizon:
+            break
+    return window
 
 
 def _transitous_segments(rows):
@@ -219,7 +239,8 @@ def _transitous_segments(rows):
 def _merge(direct, segments, bounds, now, route_modes, *, estimate_positions=True):
     metadata, estimates, hsl_runs, hsl_lines = {}, {}, {}, {}
     for start, end, points, trips, _polyline in segments:
-        point = _route_position(points, (now - start) / (end - start)) if estimate_positions and start <= now < end else None
+        window = _route_window(points, start, end, now) if estimate_positions and start <= now < end else []
+        point = window[0][1:] if window else None
         for trip in trips:
             metadata[(trip["feed"], trip["trip"])] = trip
             if trip["feed"] == "hsl":
@@ -230,7 +251,7 @@ def _merge(direct, segments, bounds, now, route_modes, *, estimate_positions=Tru
                 hsl_runs.setdefault(key, {})[trip["trip_ref"]] = trip
                 hsl_lines[route] = trip
             if point and _inside(point, bounds) and (trip["id"] not in estimates or start > estimates[trip["id"]][0]):
-                estimates[trip["id"]] = start, {**trip, "point": point, "vehicle": "", "at": now,
+                estimates[trip["id"]] = start, {**trip, "point": point, "motion_path": window, "vehicle": "", "at": now,
                                                 "estimated": True, "source": "Transitous", "source_url": TRANSIT_PACK["source_url"]}
     reports, by_trip, covered = [], set(), set()
     for row in direct:
@@ -279,6 +300,7 @@ def _feature(row):
                            "vehicle": row["vehicle"], "estimated": row["estimated"], "observed_at": row["at"],
                            "position_time": row["at"], "traffic_pack": "transit", "identity": row["id"],
                            "trip_ref": row.get("trip_ref", ""),
+                           **{k: row[k] for k in ("course", "speed_knots", "motion_path") if k in row},
                            "vehicle_trip": "/".join(row["hsl_run"]) if "hsl_run" in row else row["trip"],
                            "feed_timestamp": not row["estimated"] and row.get("measured_at") is None,
                            "source": row["source"], "source_url": row["source_url"]}}

@@ -34,6 +34,7 @@ MAX_OSM_AREA_KM2 = 2500
 OSM_AREA_LIMIT_KM2 = {"trails": MAX_OSM_AREA_KM2, "military": 15_000}
 OSM_SPAN_LIMIT_DEGREES = {"trails": 2, "military": 4}
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+PHOTON_URL = "https://photon.komoot.io/api/"
 GDACS_URL = "https://www.gdacs.org/contentdata/xml/gdacsAPP_Home.geojson"
 GDACS_NAMES = {"EQ": "Earthquake", "TC": "Tropical cyclone", "FL": "Flood", "DR": "Drought", "WF": "Wildfire", "VO": "Volcanic activity", "TS": "Tsunami"}
 GDACS_TYPES = tuple(GDACS_NAMES)
@@ -144,6 +145,7 @@ def fetch_bytes(url: str, *, data: bytes | None = None, headers: dict | None = N
     parts = urlsplit(url)
     allowed = (
         url == OVERPASS_URL or _gdacs_endpoint(url) or url in ROAD_URLS
+        or url.partition("?")[0] == PHOTON_URL
         or url in TRANSIT_POSITION_URLS.values() or url.partition("?")[0] in (TRANSITOUS_URL, TRANSITOUS_TRIP_URL)
         or (parts.scheme == "https" and parts.netloc == "api.bravoecho.ai" and parts.path == "/v1/notams")
         or (parts.scheme == "https" and parts.netloc == "malta.coverage.wetransform.eu"

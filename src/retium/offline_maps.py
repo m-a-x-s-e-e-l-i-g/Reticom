@@ -71,7 +71,7 @@ def tile_coordinates(bounds: dict[str, float], max_zoom: int) -> list[tuple[int,
                 coordinates.append((zoom, x, y))
                 if len(coordinates) > OFFLINE_MAP_MAX_TILES:
                     raise OfflineMapError(
-                        f"Area needs more than {OFFLINE_MAP_MAX_TILES} tiles. Zoom in or choose less detail."
+                        f"Area needs more than {OFFLINE_MAP_MAX_TILES} tiles. Zoom in and save a smaller view."
                     )
     return coordinates
 
@@ -110,9 +110,9 @@ class OfflineMapStore:
     def _mark_interrupted_downloads(self) -> None:
         for path in self.packs_root.glob("*/manifest.json"):
             manifest = self._read_manifest(path)
-            if manifest and manifest.get("status") == "downloading":
+            if manifest and manifest.get("status") in ("queued", "downloading"):
                 manifest["status"] = "error"
-                manifest["error"] = "Download was interrupted. Delete this area and download it again."
+                manifest["error"] = "Download was interrupted. Retry to finish saving this area."
                 self._write_manifest(manifest)
 
     def list(self) -> list[dict]:
@@ -131,7 +131,7 @@ class OfflineMapStore:
         manifest = {
             "id": uuid.uuid4().hex,
             "name": label,
-            "bounds": {key: round(float(bounds[key]), 6) for key in ("west", "south", "east", "north")},
+            "bounds": {key: float(bounds[key]) for key in ("west", "south", "east", "north")},
             "max_zoom": int(max_zoom),
             "tile_count": len(coordinates),
             "downloaded_tiles": 0,
@@ -143,6 +143,18 @@ class OfflineMapStore:
         with self._lock:
             self._write_manifest(manifest)
         return manifest
+
+    def queue_full_detail(self, pack_id: str) -> dict:
+        with self._lock:
+            manifest = self._read_manifest(self._manifest_path(pack_id))
+            if manifest is None:
+                raise FileNotFoundError("Offline map area not found")
+            if manifest["status"] in ("queued", "downloading"):
+                raise OfflineMapError("This area is already downloading")
+            tiles = tile_coordinates(manifest["bounds"], OFFLINE_MAP_MAX_ZOOM)
+            manifest.update(max_zoom=OFFLINE_MAP_MAX_ZOOM, tile_count=len(tiles), status="queued", error=None)
+            self._write_manifest(manifest)
+            return manifest
 
     def _resolve_tile_template(self) -> str:
         with self._lock:
@@ -165,12 +177,16 @@ class OfflineMapStore:
 
     def _download_tile(self, pack_id: str, coordinate: tuple[int, int, int]) -> int:
         zoom, x, y = coordinate
+        path = self.packs_root / pack_id / "tiles" / str(zoom) / str(x) / f"{y}.pbf"
+        if path.is_file() and (size := path.stat().st_size):
+            return size
         payload, _ = self._fetch(self._tile_url(zoom, x, y))
         if not payload:
             raise OfflineMapError("Map provider returned an empty tile")
-        path = self.packs_root / pack_id / "tiles" / str(zoom) / str(x) / f"{y}.pbf"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(payload)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_bytes(payload)
+        temporary.replace(path)
         return len(payload)
 
     def _download_font(self, range_name: str) -> int:
@@ -197,10 +213,10 @@ class OfflineMapStore:
             manifest["error"] = None
             self._write_manifest(manifest)
 
-        coordinates = tile_coordinates(manifest["bounds"], int(manifest["max_zoom"]))
         downloaded = 0
         byte_count = 0
         try:
+            coordinates = tile_coordinates(manifest["bounds"], int(manifest["max_zoom"]))
             for range_name in FONT_RANGES:
                 self._download_font(range_name)
             with ThreadPoolExecutor(max_workers=4, thread_name_prefix="offline-map") as pool:
@@ -250,11 +266,12 @@ class OfflineMapStore:
         return path.read_bytes(), False
 
     def delete(self, pack_id: str) -> dict:
-        path = self._manifest_path(pack_id)
-        manifest = self._read_manifest(path)
-        if manifest is None:
-            raise FileNotFoundError("Offline map area not found")
-        if manifest.get("status") == "downloading":
-            raise OfflineMapError("Wait for the download to finish before deleting this area")
-        shutil.rmtree(path.parent)
-        return manifest
+        with self._lock:
+            path = self._manifest_path(pack_id)
+            manifest = self._read_manifest(path)
+            if manifest is None:
+                raise FileNotFoundError("Offline map area not found")
+            if manifest.get("status") in ("queued", "downloading"):
+                raise OfflineMapError("Wait for the download to finish before deleting this area")
+            shutil.rmtree(path.parent)
+            return manifest

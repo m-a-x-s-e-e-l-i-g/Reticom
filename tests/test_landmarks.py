@@ -1,11 +1,11 @@
 import json
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from retium.landmarks import landmark_router, nearest_landmark
+from retium.landmarks import landmark_router, nearest_landmark, search_places
 from retium.intel_sources import IntelSourceError
 
 
@@ -53,3 +53,18 @@ def test_lookup_route_returns_coordinates_and_handles_offline(monkeypatch):
     monkeypatch.setattr("retium.landmarks.nearest_landmark", offline)
     assert client.get('/api/map/landmark?q=church&lat=50&lon=4').status_code == 503
     assert client.get('/api/map/landmark?q=church&lat=500&lon=4').status_code == 422
+
+
+def test_place_search_encodes_query_and_ignores_invalid_provider_coordinates():
+    def fetch(url, **kwargs):
+        assert urlsplit(url).netloc == "photon.komoot.io"
+        assert parse_qs(urlsplit(url).query) == {"q": ["Valletta & harbour"], "limit": ["6"]}
+        return json.dumps({"features": [
+            {"geometry": {"type": "Point", "coordinates": [14.51, 35.90]},
+             "properties": {"name": "Valletta", "type": "city", "city": "Valletta", "country": "Malta"}},
+            {"geometry": {"type": "Point", "coordinates": [14, 120]}, "properties": {"name": "Invalid"}},
+        ]}).encode()
+
+    assert search_places("Valletta & harbour", fetch=fetch) == [
+        {"name": "Valletta", "detail": "Malta", "coordinates": [14.51, 35.90], "zoom": 12},
+    ]

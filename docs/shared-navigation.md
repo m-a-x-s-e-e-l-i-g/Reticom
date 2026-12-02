@@ -2,10 +2,16 @@
 
 ## Gebruik
 
-1. Tik op een waypoint of operator en start een directe lijn of berekende route.
+1. Tik in Field of op de teamkaart van Command op een operator. Kies **Direct Line**, **Walking Route** of **Driving Route**. In Field kun je dezelfde routekeuzes gebruiken voor waypoints.
 2. Bij de start deelt Reticom de bestemming automatisch met het team. Zodra een berekende route beschikbaar is, kan het gedeelde plan ook het traject tonen.
 3. **Ops → Shared routes** toont de plannen. Tik op een route om deze op de kaart te bekijken, inclusief de richtingen. **FOLLOW & SHARE** volgt dezelfde geometrie en maakt jouw navigatie zichtbaar voor het team.
-4. Command ziet routes in de zijbalk, op de kaart en via een operator-popup. All Teams houdt routes gescheiden per team.
+4. Command toont gedeelde routes op de kaart en in het Ops-paneel. Je kunt op de stippellijn of de bestemming tikken om het plan te openen. All Teams houdt routes gescheiden per team.
+
+## Een operator op de kaart volgen
+
+Open de operator op de kaart en kies **Follow**. De kaart centreert op nieuwe positiemeldingen van die operator. Sleep de kaart of kies **Pause follow** om het volgen te pauzeren. Sluit de operator-popup om te stoppen. De popup toont ook hoe lang geleden de positie is bijgewerkt. Deze knop bedient alleen de kaartcamera.
+
+<img src="screenshots/field-operator-navigation.png" width="360" alt="Operator-popup in Field met drie routekeuzes en Follow">
 
 Een volger krijgt wijzigingen van de oorspronkelijke deler. Als die de route beëindigt of vervangt, eindigt het volgen. Tik op **SHARED** in de navigatiebalk om het delen voor de lopende route te stoppen. Het kruisje beëindigt de navigatie en stopt het delen. Een gesloten of gesuspendeerde WebView verwijdert een gedeeld plan niet: open het in Ops om te hervatten of het delen te stoppen.
 
@@ -18,7 +24,7 @@ Routes zijn gestippelde plannen met eigenaar, bestemming en tijdstip. De GPS-pos
 - Eén huidig plan per afzender. Revisions zijn oplopende, persistente tellers, onafhankelijk van telefoonklokken. Een stop blijft als tombstone bewaard zodat oude events of oudere snapshots de route niet herstellen.
 - De bestaande duurzame Field-outbox bundelt opeenvolgende updates tot de nieuwste gewenste toestand. **Queued** betekent nog niet afgeleverd. Mission sync bewaart de nieuwste navigatiestatus buiten de beperkte chatgeschiedenis.
 - Een community transportnode vervangt de teamhost niet. Delen volgt de bestaande teamhost/handover/synchronisatiepaden.
-- De bestaande online routeberekening gebruikt OSRM en stuurt daarvoor begin- en eindcoördinaten naar de routingdienst. Gedeelde routes bekijken/volgen doet geen nieuwe OSRM-aanvraag. Offline kan bestaande routegeometrie gebruikt worden; nieuwe offline routeberekening is niet toegevoegd.
+- Online routeberekening stuurt begin- en eindcoördinaten naar de routingdienst. Een gedeeld traject openen of volgen gebruikt de beschikbare geometrie. Met een geïnstalleerd [offline routepakket](offline-navigation.md) kun je ook nieuwe wandel- en autoroutes lokaal berekenen.
 
 ## Ontwikkeling
 

@@ -20,6 +20,10 @@ or the separate All Teams view.
   overlays are hidden in Command to avoid duplicating that feed.
 - Window resizing clamps panels inside the workspace and resizes the map;
   opening, closing or moving panels does not change the map camera.
+- An operator marker opens Direct Line, Walking Route, Driving Route and Follow.
+  Follow centers the map as new positions arrive. Drag to pause it.
+- The **Layers** dock button opens public layers, the base map picker, and the
+  host's shared map file library. [3D maps and shared overlays](maps-and-overlays.md)
 
 Implementation: `static/command-workspace.js` and `command-workspace.css`,
 initialized from `renderTeam` in `app.js`. No new network endpoints.

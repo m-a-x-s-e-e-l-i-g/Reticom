@@ -1,6 +1,6 @@
-# Live aircraft and vessels
+# Aircraft, vessels and transport availability
 
-Open **Map layers → Intel packs** and enable **Live aircraft** or **Live boats & ships**. Both are optional and off on new installations. Zoom to a regional view (level 7+, at most a 250-nautical-mile covering radius). Each pack has a compact **Filters · classification & type** section:
+Open **Map layers → Traffic & transport** and enable **Live aircraft** or **Live boats & ships**. Both are off on new installations. Zoom to a regional view. Aircraft start at zoom 7 and vessels at zoom 6. Open each layer's row to find its filters.
 
 - Classification: all, military, commercial, or other/unknown ownership.
 - Aircraft types: light/small/medium/heavy, helicopters, gliders, balloons, reported UAVs and others.
@@ -28,6 +28,16 @@ Select a marker for its reported altitude, speed, climb or sink rate and recent 
 Open **Map layers → Public transport → Shared bikes & e-scooters** and zoom to city streets. **Parked shared bicycles** and **Parked shared e-scooters** are off by default. Public [GBFS availability feeds](https://gbfs.org/documentation/reference/#vehicle_statusjson) exclude active rentals. Markers show available vehicles as a current snapshot, with no route history.
 
 Availability coverage includes Bolt in Brussels, Liverpool and Oslo, Dott in Berlin, Brussels and Paris, and Lime in Chicago, Lille and Rotterdam. Rotterdam uses the public CROW Dashboard Deelmobiliteit feed. These feeds are available without an API key. [Bolt data licence](https://bolt.eu/en/legal/micromobility/security-gbfs-license/) · [Dott public feed](https://mobilitydatabase.org/feeds/gbfs/gbfs-dott-brussels) · [Lime GBFS terms](https://www.li.me/gbfs-terms) · [CROW Available Vehicles API](https://docs.dashboarddeelmobiliteit.nl/api_docs/available_vehicles/).
+
+## Available taxis
+
+Open **Map layers → Traffic & transport → Public transport**, switch on **Available taxis**, and zoom to level 11 or closer. The layer uses [Open Taxi Data](https://opentaxidata.org/) and refreshes about once a minute.
+
+Select a cab to see its provider, report age and coordinates. Vehicle type and passenger capacity appear when supplied. For feeds with a short-lived vehicle ID, selection follows the cab as reports arrive. Use **Pause follow** or drag the map to pause the camera. Anonymous feeds offer **Center** and **Navigate** to the reported point.
+
+In Field and in Command workspaces joined as a member, **Navigate** starts an in-app walking route to the latest report. In a hosting Command workspace, it opens walking directions in Google Maps. Follow pauses when the cab's report disappears or its ID changes. A cab can take a fare or move after the last report.
+
+![Command taxi drawer showing a sample wheelchair-accessible cab, passenger capacity, report age and directions](screenshots/command-taxi-details.png)
 
 ## Vessel access and classification
 

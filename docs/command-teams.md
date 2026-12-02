@@ -1,5 +1,7 @@
 # Teams in Command
 
+Command opens **All Teams** when there are saved teams. Select **Open team** to get that team's map and controls. You can return to the overview from the top bar.
+
 Open **Teams** to view saved teams, join by an `RTM1` code, or choose a recently announced team under **Discovered teams**. Discovery is based on Reticulum announces received by this device, not a worldwide team directory. Refresh discovery or use a code when a team is absent.
 
 Creating a team hosts it here. Joining an existing team creates an isolated member identity with callsign `COMMAND`; it does not grant host or administrator privileges. Joined teams retain the laptop Command layout and synchronize mission data in the background, including while another team or All Teams is open. Permissions remain enforced by the remote host. An offline host leaves cached data available and outgoing messages queued.

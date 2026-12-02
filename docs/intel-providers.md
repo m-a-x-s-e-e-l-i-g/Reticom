@@ -6,7 +6,9 @@ These optional map layers are **external context, not verified team reports**. T
 
 New installations enable **Disaster alerts** and **Military areas, airstrips & police**. Droughts are excluded by default; the other six GDACS types are included. Explicitly saved intel choices (including everything off or droughts on) are preserved on upgrades. Trails are now always-on basemap features, not a selectable intel pack; legacy trail-overlay preferences are ignored by the current UI.
 
-The **Map layers** panel separates **Map & terrain** (base map, metre-labelled contour lines, national LiDAR raster and ground-height lookup) from **Intel packs** (public incident and area overlays). Hiking is the default, including for the old plain-dark preference. **Daylight hiking** uses the same cacheable vector tiles with a lighter topographic palette. **Satellite** shows imagery with trails, and **Satellite hybrid** adds roads, road and place names, peaks and parks. Both satellite views need an internet connection for imagery. Dashed paths, path names, peaks and parks use OpenFreeMap/OpenMapTiles data, with detail depending on available tiles and zoom. The old trail endpoint and cache remain available for earlier clients. Contours use cached elevation tiles. See [elevation](elevation.md) and [International LiDAR elevation](ahn-lidar.md).
+In **Map layers**, the base map selector sits above **Traffic & transport**, **Terrain & map**, **Alerts & disruptions**, and **Places & infrastructure**. Open a layer's row for its filters or use **Active only** to show enabled layers. The panel also opens **Shared map files** and **Data source settings**. [3D maps and shared overlays](maps-and-overlays.md)
+
+**Hiking** and **Daylight hiking** use cacheable vector tiles with dark and light palettes. **Satellite** shows online imagery with trails and **Satellite hybrid** adds mapped roads, names and places. Terrain choices include contours, elevation lookup, and national LiDAR where available. [Elevation](elevation.md) · [International LiDAR](ahn-lidar.md)
 
 Waypoint/operator navigation offers **Direct line**, **Walking route** and **Driving route**. Walking uses the actual worldwide foot graph at [FOSSGIS routing](https://routing.openstreetmap.de/about.html), not a driving route with a renamed label. Route requests are separated by at least 1.1 seconds, and movement-based recalculation retains a 15-second minimum interval. New calculated routes need Internet and send the origin/destination to the provider. Routing data can differ from map data; access, conditions and difficult trails require independent checks. Public routing is for light use and has no availability guarantee. Existing route sharing transmits the selected geometry; followers do not recalculate it as a road route.
 
@@ -23,6 +25,8 @@ Mapy's official outdoor map/routing API is an alternative for a future configure
 | Live aircraft | Reported aircraft positions, direction, altitude and type filters | No key; regional views, zoom 7+ | About 10 seconds; memory only |
 | Live boats & ships | AISStream with Open Waters AIS and optional AISHub fallbacks | Regional views, zoom 6+. Open Waters supports anonymous personal use. AISStream and AISHub use their own keys. | Stream or periodic regional snapshots |
 | Public transport | Agency vehicle positions plus estimated positions from Transitous realtime trip updates | No key. Zoom 10+, off by default. Coverage depends on feed availability. | Map refreshes about every 10 seconds. Upstream timing varies by feed. |
+| Available taxis | Open Taxi Data availability and vehicle metadata, where provided | No key. Zoom 11+, under Public transport. Coverage depends on upstream feeds. | About 60 seconds |
+| Parked shared bikes and e-scooters | Public GBFS availability for supported cities | No key. Under Public transport. | Refresh and expiry depend on the feed |
 | National LiDAR elevation | PDOK AHN, England Environment Agency, France IGN, Malta Planning Authority and USGS 3DEP | No key; supported national coverage only, close zoom | Upstream WMS; online-only |
 | Global bathymetry | GEBCO global seafloor and terrain relief | No key; visible from zoom 1 onward, with native detail through zoom 9 | Upstream WMS; online-only |
 | Night lights | NASA VIIRS Black Marble 2016 annual composite | No key; global coverage, zoom 1+ | NASA GIBS WMTS; historical, online-only |
@@ -31,13 +35,13 @@ Both traffic packs are off by default. See [live traffic](live-traffic.md) for s
 
 ### Public transport
 
-Enable **Map layers → Intel packs → Public transport**. Filled markers show reported positions from [OpenOV](https://gtfs.ovapi.nl/), [HSL](https://realtime.hsl.fi/), [MBTA](https://github.com/mbta/gtfs-documentation) or [Entur](https://developer.entur.org/pages-real-time-api/). Outlined markers show positions estimated from realtime timing along a route. [Transitous](https://transitous.org/api/) supplies estimates for non-commercial use. When both sources identify the same trip, its reported position takes priority. Available sources continue to appear if another source is offline.
+Enable **Map layers → Traffic & transport → Public transport**. Filled markers show reported positions from [OpenOV](https://gtfs.ovapi.nl/), [HSL](https://realtime.hsl.fi/), [MBTA](https://github.com/mbta/gtfs-documentation) or [Entur](https://developer.entur.org/pages-real-time-api/). Outlined markers show positions estimated from realtime timing along a route. [Transitous](https://transitous.org/api/) supplies estimates for non-commercial use. When both sources identify the same trip, its reported position takes priority. Available sources continue to appear if another source is offline.
 
 Tap a vehicle to follow it and display the trip route when available. Drag the map to pause following, or use **Pause follow** and **Resume follow** in the drawer. Reticom displays the recent reported path when it has consecutive GPS reports. Estimated markers advance along their route using cached realtime timing between provider requests. Reticom has no verified live public transport feed for Malta.
 
 ### International NOTAMs
 
-Save a [BravoEcho API key](https://bravoecho.ai/docs/getting-a-key) on the host under **Map layers → International NOTAMs**. The host’s **Share provider access** switch applies to NOTAMs and NASA FIRMS for all teams hosted on that installation. Sharing defaults to on. With it on, approved members can enable the layers without entering keys. The host contacts the providers and returns bounded map results over authenticated Reticulum links. A member’s own saved key takes priority.
+Save a BravoEcho API key on the host under **Map layers → Data source settings → International NOTAMs**. **Share provider access** defaults to on and makes the host's provider access available to approved members across its hosted teams. The host queries BravoEcho and returns bounded results over authenticated Reticulum links. A member’s own saved key takes priority. [BravoEcho key setup](https://bravoecho.ai/docs/getting-a-key)
 
 **Local activity** shows small-area parachuting, drone, fireworks, model-aircraft and air-display notices. Pins show the activity at a glance, and boundaries appear as thin outlines at closer zoom. **All notices** adds the other categories and draws regional areas without fill. Category choices and the view are saved locally.
 
@@ -45,7 +49,7 @@ Both views show notices active now or starting within one hour. Upcoming pins ap
 
 ### Shared NASA FIRMS access
 
-Save the [NASA FIRMS MAP_KEY](https://firms.modaps.eosdis.nasa.gov/api/map_key/) on the host under **Map layers → Satellite heat detections**. Approved members choose their own detection window. The host caches results by viewport and window. The key stays on the host when sharing is turned on or off.
+Save the NASA FIRMS MAP_KEY on the host under **Map layers → Data source settings**. Approved members choose their own detection window. The host keeps the key and caches results by viewport and window. [NASA FIRMS key setup](https://firms.modaps.eosdis.nasa.gov/api/map_key/)
 
 ### TomoSAR
 

@@ -4,28 +4,31 @@ import {GDACS_TYPES, GDACS_COLOR, GDACS_ICON, gdacsCode, gdacsIconSvg, gdacsDisp
 import {prepareContourTiles, contourLayers, contourInterval, CONTOUR_MIN_ZOOM, CONTOUR_MAX_ZOOM, MALTA_CONTOUR_MAX_ZOOM} from "./terrain-contours.js?v=20261126-1";
 import {lidarLayers, lidarModeLabel, lidarModeForProvider, lidarProviderForBounds, lidarSource, lidarTileUrl, normalizeAhnMode, AHN_MODES} from "./ahn-layer.js?v=20261125-2";
 import {environmentLayers, environmentSource, environmentTileUrl, ENVIRONMENT_RASTER_IDS, ENVIRONMENT_RASTERS, ENVIRONMENT_MIN_ZOOM} from "./environment-layers.js?v=20261126-1";
-import {TRAFFIC_IDS, TRAFFIC_TYPES, normalizeTrafficFilters, trafficDisplayData, installTrafficIcons, installTransitIcons, trafficLayers} from "./traffic-map.js?v=20261130-2";
+import {TRAFFIC_IDS, TRAFFIC_TYPES, normalizeTrafficFilters, trafficDisplayData, installTrafficIcons, installTransitIcons, trafficLayers} from "./traffic-map.js?v=20261202-1";
 import {TrafficMotion, createTrafficAnimator} from "./traffic-motion.js?v=20261130-2";
 import {TrafficTracks, trafficKey, showTrafficTrack, showTrafficEstimate, clearTrafficTrack, trafficRouteBounds, transitRouteFeature} from "./traffic-tracks.js?v=20261130-1";
 import {retainTraffic} from "./traffic-cache.js?v=20260909-3";
 import {retainIntel} from "./intel-cache.js?v=20260909-4";
+import {policeIconCanvas, PLACE_COLOR, POLICE_COLOR, DAYLIGHT_MILITARY, POLICE_KINDS, AIRFIELD_KINDS} from "./place-style.js";
 import {DRIVING_ROAD_TYPES, roadDisplayData, retainRoads, roadLayers, ROAD_IMPACTS, ROAD_TYPES, normalizeRoadFilters, filterRoadReports} from "./road-disruptions.js?v=20261126-1";
 const EMPTY = () => ({type: "FeatureCollection", features: []});
 // Trails are always-on basemap data, not a separately fetched/toggled intel pack.
-const GBFS_IDS = ["shared-bikes", "shared-scooters"];
-const SUBLAYERS = {flights: ["ogn"], transit: GBFS_IDS};
+const TAXI_ID = "available-taxis";
+const TAXI_TYPES = {O: "Ordinary taxi", P: "Premium taxi", W: "Wheelchair-accessible taxi"};
+const AVAILABILITY_IDS = ["shared-bikes", "shared-scooters", TAXI_ID];
+const SUBLAYERS = {flights: ["ogn"], transit: AVAILABILITY_IDS};
 const LAYER_GROUPS = [
-  {id: "traffic", title: "Traffic & transport", layers: ["flights", "ogn", "vessels", "transit", ...GBFS_IDS]},
+  {id: "traffic", title: "Traffic & transport", layers: ["flights", "ogn", "vessels", "transit", ...AVAILABILITY_IDS]},
   {id: "terrain", title: "Terrain & map", layers: ["elevation", "ahn", ...ENVIRONMENT_RASTER_IDS]},
   {id: "alerts", title: "Alerts & disruptions", layers: ["roads", "notams", "gdacs", "firms"]},
   {id: "places", title: "Places & infrastructure", layers: ["military"]},
 ];
-const IDS = ["military", "roads", "firms", "gdacs", "notams", "transit", ...GBFS_IDS, "elevation", "ahn", ...ENVIRONMENT_RASTER_IDS, ...TRAFFIC_IDS];
+const IDS = ["military", "roads", "firms", "gdacs", "notams", "transit", ...AVAILABILITY_IDS, "elevation", "ahn", ...ENVIRONMENT_RASTER_IDS, ...TRAFFIC_IDS];
 const CLIENT_RASTER_IDS = new Set(["elevation", "ahn", ...ENVIRONMENT_RASTER_IDS]);
-const COLORS = {trails: "#8f9c77", military: "#ad9774", firms: "#c49367", gdacs: "#b6a578", notams: "#c4a3ff"};
-const DAYLIGHT_MILITARY = "#762b2e";
+const COLORS = {trails: "#8f9c77", military: PLACE_COLOR, firms: "#c49367", gdacs: "#b6a578", notams: "#c4a3ff"};
 const PREFIX = "public-intel-";
 const ACCESS = {
+  google_3d_tiles_key: {title: "Google 3D Tiles · Map Tiles API key", url: "https://developers.google.com/maps/documentation/tile/get-api-key", link: "Set up the Map Tiles API"},
   firms_key: {pack: "firms", title: "NASA FIRMS map key", url: "https://firms.modaps.eosdis.nasa.gov/api/map_key/", link: "Get a NASA FIRMS map key"},
   aisstream_key: {pack: "vessels", title: "AISStream API key", url: "https://aisstream.io/", link: "Create an AISStream key / check access terms"},
   aishub_key: {pack: "vessels", title: "AISHub contributor key", url: "https://www.aishub.net/join-us", link: "AISHub contributor access"},
@@ -35,11 +38,10 @@ const SHARED_LAYERS = ["notams", "firms"];
 const escape = value => String(value ?? "").replace(/[&<>"']/g, char => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[char]);
 const sourceId = id => `${PREFIX}${id}`;
 const MOVING_IDS = [...TRAFFIC_IDS, "transit"];
-const TRAFFIC_SOURCES = new Set([...TRAFFIC_IDS, "transit", ...GBFS_IDS].map(sourceId));
+const TRAFFIC_SOURCES = new Set([...TRAFFIC_IDS, "transit", ...AVAILABILITY_IDS].map(sourceId));
 const isEnvironmentRaster = id => ENVIRONMENT_RASTER_IDS.includes(id);
-const layerIds = id => (TRAFFIC_IDS.includes(id) ? ["points", "icons", "labels"] : id === "transit" || GBFS_IDS.includes(id) ? ["icons"] : id === "notams" ? ["lines", "local-lines", "points"] : id === "elevation" ? ["lines", "labels", "minor-labels"] : id === "ahn" || ENVIRONMENT_RASTER_IDS.includes(id) ? ["raster"] : id === "gdacs" ? ["areas", "lines", "tracks", "points", "icons", "labels"] : id === "military" ? ["areas", "lines", "points", "police-stations", "labels"] : id === "trails" ? ["areas", "lines", "points", "labels", "route-labels"] : ["areas", "lines", "points", "labels"]).map(kind => `${PREFIX}${id}-${kind}`);
+const layerIds = id => (TRAFFIC_IDS.includes(id) ? ["points", "icons", "labels"] : id === "transit" || AVAILABILITY_IDS.includes(id) ? ["icons"] : id === "notams" ? ["lines", "local-lines", "points"] : id === "elevation" ? ["lines", "labels", "minor-labels"] : id === "ahn" || ENVIRONMENT_RASTER_IDS.includes(id) ? ["raster"] : id === "gdacs" ? ["areas", "lines", "tracks", "points", "icons", "labels"] : id === "military" ? ["areas", "lines", "points", "police-stations", "labels"] : id === "trails" ? ["areas", "lines", "points", "labels", "route-labels"] : ["areas", "lines", "points", "labels"]).map(kind => `${PREFIX}${id}-${kind}`);
 const MILITARY_BASEMAP = `${PREFIX}military-basemap`;
-const POLICE_COLOR = "#8db9d0";
 const POLICE_ICON = "public-police-shield";
 const POLICE_STATION = ["==", ["get", "kind"], "police_station"];
 const POLICE_LAYOUT = {"icon-image": POLICE_ICON, "icon-size": .85, "icon-allow-overlap": true, "icon-ignore-placement": true};
@@ -83,19 +85,8 @@ const MILITARY_FALLBACK_LAYERS = [
 
 function installPoliceIcon(map) {
   if (!map.addImage || !globalThis.document || typeof Path2D === "undefined" || map.hasImage(POLICE_ICON)) return;
-  const canvas = document.createElement("canvas"); canvas.width = canvas.height = 48;
-  const ctx = canvas.getContext("2d"); if (!ctx) return;
-  ctx.scale(2, 2);
-  const shield = new Path2D("M12 2 20 5V11C20 16 17 19 12 22 7 19 4 16 4 11V5Z");
-  ctx.lineWidth = 1.7;
-  ctx.lineJoin = "round";
-  ctx.strokeStyle = "#10171b";
-  ctx.fillStyle = POLICE_COLOR;
-  ctx.fill(shield);
-  ctx.stroke(shield);
-  ctx.fillStyle = "#10171b";
-  ctx.fill(new Path2D("M12 6 13.5 9.6 17.4 10 14.5 12.6 15.4 16.5 12 14.4 8.6 16.5 9.5 12.6 6.6 10 10.5 9.6Z"));
-  map.addImage(POLICE_ICON, ctx.getImageData(0, 0, 48, 48), {pixelRatio: 2});
+  const canvas = policeIconCanvas();
+  map.addImage(POLICE_ICON, canvas.getContext("2d").getImageData(0, 0, 48, 48), {pixelRatio: 2});
 }
 const safeLink = value => {
   try { const url = new URL(value); return ["https:", "http:"].includes(url.protocol) ? url.href : ""; } catch { return ""; }
@@ -168,7 +159,7 @@ export function intelStatusText(pack, result) {
   if (result.status === "error") return result.error || "Source unavailable · try again later";
   if (result.status === "disabled") return "Off";
   if (pack.id === "roads") return `${result.features?.length || 0} road reports${result.status === "stale" ? " · stale" : ""}`;
-  if (GBFS_IDS.includes(pack.id)) return result.status === "uncovered" ? result.note
+  if (AVAILABILITY_IDS.includes(pack.id)) return result.status === "uncovered" ? result.note
     : `${result.features?.length || 0} available in view${result.status === "stale" ? " · last update" : ""}`;
   if (TRAFFIC_IDS.includes(pack.id)) {
     if (result.status === "waiting") return result.note || "Waiting for live reports…";
@@ -198,8 +189,8 @@ export function intelLayerWarning(pack, result) {
   if (result?.status === "error") return "Source unavailable";
   if (pack.id === "roads" && result?.status === "uncovered") return result.note;
   if (pack.id === "transit" && ["zoom_in", "uncovered"].includes(result?.status)) return result.note;
-  if (GBFS_IDS.includes(pack.id) && ["zoom_in", "uncovered"].includes(result?.status)) return result.note;
-  if (GBFS_IDS.includes(pack.id) && result?.truncated) return "Zoom in to see more parked vehicles.";
+  if (AVAILABILITY_IDS.includes(pack.id) && ["zoom_in", "uncovered"].includes(result?.status)) return result.note;
+  if (AVAILABILITY_IDS.includes(pack.id) && result?.truncated) return pack.id === TAXI_ID ? "Zoom in to see more taxis." : "Zoom in to see more parked vehicles.";
   if (pack.id === "transit" && result?.truncated) return "Public transport result limit reached. Zoom in to see more.";
   if (pack.id === "ahn" && result?.status === "uncovered") return result.note;
   if (result?.status === "stale") {
@@ -230,7 +221,22 @@ export function intelFeatureHtml(feature, pack, result) {
   const title = props.title || props.name || pack.title || "Public map feature";
   const detail = props.detail || props.description || "";
   const observed = stamp(props.observed_at || props.date);
-  if (GBFS_IDS.includes(pack.id)) {
+  if (pack.id === TAXI_ID) {
+    const [lon, lat] = feature.geometry.coordinates;
+    const age = Math.max(0, Math.floor(Date.now() / 1000 - props.observed_at));
+    const updated = age < 60 ? `${age} s ago` : `${Math.floor(age / 60)} min ago`;
+    const details = [TAXI_TYPES[props.taxi_type], props.passenger_capacity && `${props.passenger_capacity} passenger seats`].filter(Boolean).join(" · ");
+    const provider = escape(props.source || pack.source);
+    return `<article class="intel-feature-popup intel-traffic-card">
+      <strong>${props.position_pending ? "Taxi" : "Available taxi"}</strong>
+      <p>${props.position_pending ? "Availability report ended" : "Reported available for hire"}${details ? ` · ${escape(details)}` : ""}</p>
+      ${observed ? `<small title="${escape(observed)}">${props.vehicle_timestamp ? "Position reported" : "Feed updated"} ${updated}</small>` : ""}
+      <small>${lat.toFixed(5)}, ${lon.toFixed(5)}</small>
+      ${!props.identity ? '<small>This feed provides anonymous positions</small>' : ""}
+      ${source ? `<a href="${escape(source)}" target="_blank" rel="noopener noreferrer">${provider} ↗</a>` : `<small>${provider}</small>`}
+    </article>`;
+  }
+  if (AVAILABILITY_IDS.includes(pack.id)) {
     return `<article class="intel-feature-popup"><strong>${escape(title)}</strong><p>Parked · available to rent</p>
       ${observed ? `<small>Feed updated ${escape(observed)}</small>` : ""}
       ${source ? `<p><a href="${escape(source)}" target="_blank" rel="noopener noreferrer">${escape(props.source || pack.source)} GBFS ↗</a></p>` : ""}</article>`;
@@ -373,7 +379,7 @@ export function installIntelLayers(map, pack, data = EMPTY(), contourUrl = null,
     for (const layer of contourLayers(id, {daylight})) if (!map.getLayer(layer.id)) map.addLayer(layer, before);
     return;
   }
-  if (pack.id === "transit" || GBFS_IDS.includes(pack.id)) {
+  if (pack.id === "transit" || AVAILABILITY_IDS.includes(pack.id)) {
     installTransitIcons(map);
     if (!map.getSource(id)) map.addSource(id, {type: "geojson", data});
     else map.getSource(id).setData(data);
@@ -383,7 +389,7 @@ export function installIntelLayers(map, pack, data = EMPTY(), contourUrl = null,
     if (!map.getLayer(`${id}-icons`)) map.addLayer({id: `${id}-icons`, type: "symbol", source: id, layout: {
       "icon-image": ["concat", "public-transit-", ["get", "kind"], ["case", estimated, "-estimate", ""], ["case", selected, "-selected", ""]],
       // Collision placement can swap nearby parked icons as the camera zooms.
-      "icon-size": transit ? ["case", selected, 1.16, .9] : .75, "icon-allow-overlap": true, "icon-ignore-placement": true}}, before);
+      "icon-size": transit ? ["case", selected, 1.16, .9] : ["case", selected, 1, .75], "icon-allow-overlap": true, "icon-ignore-placement": true}}, before);
     return;
   }
   if (pack.id === "ahn") {
@@ -445,8 +451,8 @@ export function installIntelLayers(map, pack, data = EMPTY(), contourUrl = null,
     for (const layer of definitions) if (!map.getLayer(layer.id)) map.addLayer({...layer, source: id}, before);
     return;
   }
-  const color = pack.id === "military" ? ["match", ["get", "kind"], ["police_station", "police_property"], POLICE_COLOR,
-    ["airfield", "airstrip", "runway"], COLORS.military, daylight ? DAYLIGHT_MILITARY : COLORS.military]
+  const color = pack.id === "military" ? ["match", ["get", "kind"], POLICE_KINDS, POLICE_COLOR,
+    AIRFIELD_KINDS, COLORS.military, daylight ? DAYLIGHT_MILITARY : COLORS.military]
     : pack.id === "gdacs" ? GDACS_COLOR : COLORS[pack.id] || COLORS.gdacs;
   const pointFilter = ["==", ["geometry-type"], "Point"];
   const definitions = [
@@ -471,7 +477,7 @@ export function removeIntelLayers(map, id) {
   if (map.getSource(sourceId(id))) map.removeSource(sourceId(id));
 }
 
-export function createIntelPacks({button = null, panel = null, sources = null, openSources, paused = false, fetchImpl = globalThis.fetch?.bind(globalThis), getMapStyle = () => "hiking", setMapStyle = null, prepareContours = prepareContourTiles} = {}) {
+export function createIntelPacks({button = null, panel = null, sources = null, openSources, navigateToTaxi, paused = false, fetchImpl = globalThis.fetch?.bind(globalThis), getMapStyle = () => "hiking", setMapStyle = null, prepareContours = prepareContourTiles} = {}) {
   let activeOnly = false, openGroup = "traffic";
   try { openGroup = globalThis.localStorage?.getItem("retium.layers.group") ?? openGroup; } catch {}
   let catalogue = {packs: [], credentials: {}}, enabled = new Set(), gdacsTypes = normalizeGdacsTypes(), firmsDays = 3, ahnMode = "dtm", saving = false, destroyed = false, catalogueGeneration = 0, notice = "";
@@ -483,6 +489,8 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
   const isEnabled = id => enabled.has(id) || (id === "roads" && drivingRoads);
   let notamCategories = [], notamView = "local";
   const maps = new Map(), results = new Map(), credentialDrafts = new Map(), trafficDrafts = new Map(), autosaveTimers = new Map();
+  const placesListeners = new Set();
+  const notifyPlaces = () => placesListeners.forEach(listener => listener(enabled.has("military") && !paused));
   const listeners = [];
   const listen = (target, event, handler) => { target?.addEventListener(event, handler); listeners.push(() => target?.removeEventListener(event, handler)); };
   const packById = id => catalogue.packs.find(pack => pack.id === id);
@@ -492,7 +500,11 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
   };
   const notamOptions = () => Object.entries(packById("notams")?.notam_categories || {});
   const visibleData = (id, data) => {
-    if (GBFS_IDS.includes(id)) {
+    if (id === TAXI_ID) {
+      const now = Date.now() / 1000;
+      return data.expires_at > now ? data : {...data, features: (data.features || []).filter(({properties}) => properties.expires_at > now)};
+    }
+    if (AVAILABILITY_IDS.includes(id)) {
       const now = Date.now() / 1000;
       return {...data, features: (data.features || []).filter(({properties}) => now - properties.observed_at <= 300)};
     }
@@ -543,12 +555,14 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
       const reference = selected.feature.properties.trip_ref;
       const reported = data.features.find(feature => trafficKey(feature) === selected.key) || (id === "transit" && reference
         ? data.features.find(feature => feature.properties.trip_ref === reference) : null);
-      if (reported && (reported.properties.position_time >= selected.feature.properties.position_time
+      if (reported && (id === TAXI_ID
+          ? reported.properties.observed_at >= selected.feature.properties.observed_at
+          : reported.properties.position_time >= selected.feature.properties.position_time
           || (id === "transit" && !reported.properties.estimated && selected.feature.properties.estimated))) {
         selected.feature = reported;
         selected.key = trafficKey(reported);
       }
-      if (id !== "ogn" || reported) {
+      if (reported || !["ogn", TAXI_ID].includes(id)) {
         data = {...data, features: [...data.features.filter(feature => trafficKey(feature) !== selected.key),
           trafficDetailFeature(context, selected.feature, id, {traffic_selected: true})]};
       }
@@ -623,10 +637,10 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
       <button type="button" class="layer-source-link" data-open-sources>Data source settings <span aria-hidden="true">›</span></button>`;
     const sourceBody = sources?.querySelector("[data-source-settings]");
     if (sourceBody) sourceBody.innerHTML = `<section class="intel-pack-row hidden" data-provider-sharing>
-        <label class="intel-pack-switch"><span><strong>Share provider access</strong><small>Approved members of teams hosted here can use your NOTAM and NASA FIRMS access.</small></span><input type="checkbox" role="switch" data-share-provider-access/><i aria-hidden="true"></i></label>
+        <label class="intel-pack-switch"><span><strong>Share provider access</strong><small>Approved members of teams hosted here can use your NOTAM and NASA FIRMS access and request your Google 3D Tiles key.</small></span><input type="checkbox" role="switch" data-share-provider-access/><i aria-hidden="true"></i></label>
       </section>
       ${Object.entries(ACCESS).map(([key, field]) => `<details class="intel-access-section" data-intel-access="${key}"><summary>${field.title}</summary><form class="intel-access-field" data-intel-access-form="${key}"><label for="intel-${key}">${field.title}</label><div class="intel-access-input"><input id="intel-${key}" name="${key}" type="password" autocomplete="off" spellcheck="false" maxlength="8192" placeholder="Paste ${escape(field.title)}"/></div><div class="intel-access-links"><a href="${field.url}" target="_blank" rel="noopener noreferrer">${field.link} ↗</a><button type="button" data-intel-clear="${key}">Remove saved key</button></div></form></details>`).join("")}
-        <p class="intel-packs-privacy">Public layers share the viewed area with their providers. Your settings and access keys stay on this device.</p>
+        <p class="intel-packs-privacy">Public layers share the viewed area with their providers. Google 3D Tiles uses a key visible to the viewer. Restrict it to the Map Tiles API. Other access keys stay on this device.</p>
         <a class="intel-pack-key-link" href="https://ids-dinamis.data-terra.org/tomosar-services" target="_blank" rel="noopener noreferrer">Sentinel-1 TomoSAR analysis ↗</a>
       <small role="status" data-source-notice></small>`;
     listen(panel.querySelector("[data-open-sources]"), "click", () => { setOpen(false); openSources?.(); });
@@ -888,7 +902,7 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
     sources.querySelector("[data-source-notice]").textContent = notice;
     for (const [key, field] of Object.entries(ACCESS)) {
       const section = sources.querySelector(`[data-intel-access="${key}"]`);
-      section.hidden = !packById(field.pack);
+      section.hidden = Boolean(field.pack && !packById(field.pack));
       const configured = Boolean(catalogue.credentials?.[key]);
       const input = sources.querySelector(`[name="${key}"]`);
       if (input) {
@@ -911,6 +925,26 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
     return payload;
   }
 
+  function placesSnapshot(map, fallbackOnly = false) {
+    const data = maps.get(map)?.data.get("military");
+    const fallback = map.getSource("offline") && (fallbackOnly || (data?.basemap_fallback ?? !data?.features?.length));
+    const features = fallback ? MILITARY_FALLBACK_LAYERS.flatMap(layer =>
+      (map.querySourceFeatures("offline", {sourceLayer: layer["source-layer"], filter: layer.filter}) || [])
+        .map(({geometry, properties}) => ({type: "Feature", geometry, properties: {
+          kind: layer.id === MILITARY_BASEMAP ? "military_area"
+            : layer["source-layer"] === "poi" ? "police_station"
+              : {aerodrome: "airfield", runway: "runway", airstrip: "airstrip"}[properties.class],
+          title: properties.name || properties["name:en"],
+        }}))) : [];
+    return mergeIntelResults([...(fallbackOnly || !data ? [] : [data]), {...EMPTY(), features}]);
+  }
+
+  async function loadPlaces(bounds, zoom, signal) {
+    const urls = intelPackUrls("military", bounds, zoom);
+    return mergeIntelResults(await Promise.all(urls.map(url => request(url, {signal})
+      .catch(error => ({...EMPTY(), status: "error", error: error.message})))));
+  }
+
   function applyCatalogue(value, refreshMaps = true) {
     catalogue = {...value, packs: (value.packs || []).filter(pack => IDS.includes(pack.id))};
     enabled = new Set(value.settings?.enabled || catalogue.packs.filter(pack => pack.enabled).map(pack => pack.id));
@@ -924,6 +958,7 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
     ahnMode = normalizeAhnMode(value.settings?.ahn_mode);
     firmsDays = [1, 3, 7].includes(value.settings?.firms_days) ? value.settings.firms_days : 3;
     renderCatalogue();
+    notifyPlaces();
     for (const context of maps.values()) { syncLayers(context); if (refreshMaps) schedule(context, 0); }
   }
 
@@ -975,6 +1010,9 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
       const displayOnly = Boolean(body.notam_categories || body.notam_view || Object.hasOwn(body, "share_provider_access"));
       if (!displayOnly) results.clear();
       applyCatalogue(value, !displayOnly);
+      if (Object.hasOwn(body.credentials || {}, "google_3d_tiles_key") || Object.hasOwn(body, "share_provider_access")) {
+        panel?.ownerDocument?.defaultView?.dispatchEvent(new Event("reticom-google-access-changed"));
+      }
       return true;
     } catch (error) { notice = error.message; return false; }
     finally { saving = false; renderStatus(); }
@@ -985,10 +1023,16 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
     const restoreFocus = panel?.ownerDocument?.activeElement?.dataset?.intelPack === id;
     const previous = new Set(enabled);
     if (value) enabled.add(id); else enabled.delete(id);
+    if (id === "military") notifyPlaces();
     for (const context of maps.values()) { invalidate(context, id); syncLayers(context); }
     renderStatus();
     const saved = await save({enabled: [...enabled]});
-    if (!saved) { enabled = previous; for (const context of maps.values()) { syncLayers(context); schedule(context, 0); } renderStatus(); }
+    if (!saved) {
+      enabled = previous;
+      if (id === "military") notifyPlaces();
+      for (const context of maps.values()) { syncLayers(context); schedule(context, 0); }
+      renderStatus();
+    }
     if (restoreFocus) panel.querySelector(activeOnly && !isEnabled(id) ? "[data-active-only]" : `[data-intel-pack="${id}"]`)?.focus();
     return saved;
   }
@@ -1151,13 +1195,17 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
   function updateCredit(context) {
     if (context.transitCredit) {
       const credits = new Map();
-      for (const {properties} of context.data.get("transit")?.features || []) {
+      for (const {properties} of enabled.has("transit") ? context.data.get("transit")?.features || [] : []) {
         if (properties.source === "Transitous") {
           credits.set("Transitous sources", "https://transitous.org/sources/");
           credits.set("© OpenStreetMap", "https://www.openstreetmap.org/copyright");
         } else credits.set(properties.source, safeLink(properties.source_url));
       }
-      context.transitCredit.hidden = !enabled.has("transit") || !credits.size;
+      if (enabled.has(TAXI_ID)) for (const {properties} of visibleData(TAXI_ID, context.data.get(TAXI_ID) || EMPTY()).features) {
+        const url = safeLink(properties.attribution_url);
+        if (url && properties.attribution) credits.set(properties.attribution, url);
+      }
+      context.transitCredit.hidden = !credits.size;
       context.transitCredit.innerHTML = [...credits].filter(([, url]) => url).map(([label, url]) =>
         `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>`).join(" · ");
     }
@@ -1291,12 +1339,13 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
       }
       const traffic = TRAFFIC_IDS.includes(pack.id);
       const belowZoom = map.getZoom() < Number(pack.min_zoom || (traffic ? 6 : 0));
-      if (belowZoom && GBFS_IDS.includes(pack.id)) {
-        const data = {...EMPTY(), status: "zoom_in", note: "Zoom in to see parked shared vehicles."};
+      if (belowZoom && AVAILABILITY_IDS.includes(pack.id)) {
+        const data = {...EMPTY(), status: "zoom_in", note: pack.id === TAXI_ID ? "Zoom in to see available taxis." : "Zoom in to see parked shared vehicles."};
         context.data.set(pack.id, data);
         results.set(pack.id, data);
         map.getSource(sourceId(pack.id))?.setData(data);
         if (context.popupPack === pack.id) context.popup?.remove();
+        if (pack.id === TAXI_ID) updateCredit(context);
         return;
       }
       if (belowZoom && !traffic) {
@@ -1333,6 +1382,9 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
         }
         const hostAccessLost = (pack.host_access || pack.host_notams) && parts.find(part => ["disabled", "needs_key"].includes(part.status));
         let data = mergeIntelResults(hostAccessLost ? [hostAccessLost] : parts);
+        if (pack.id === TAXI_ID && data.features.length) {
+          data.expires_at = Math.min(...data.features.map(({properties}) => properties.expires_at));
+        }
         if (pack.id === "military") {
           data.basemap_fallback = !data.worldwide_snapshot && (!data.features.length || data.coverage_complete === false || data.status === "stale");
           if (data.basemap_fallback && map.getSource("offline")) {
@@ -1342,13 +1394,14 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
         const previous = context.data.get(pack.id);
         if (traffic && pack.id !== "ogn") data = retainTraffic(previous, data);
         else if (pack.id === "roads") data = retainRoads(previous, data);
-        else if (!hostAccessLost && !GBFS_IDS.includes(pack.id) && !["notams", "transit", "ogn"].includes(pack.id)) data = retainIntel(previous, data, requestedBoxes);
+        else if (!hostAccessLost && !AVAILABILITY_IDS.includes(pack.id) && !["notams", "transit", "ogn"].includes(pack.id)) data = retainIntel(previous, data, requestedBoxes);
         if (hostAccessLost && context.popupPack === pack.id) context.popup?.remove();
         results.set(pack.id, visibleData(pack.id, data));
         context.data.set(pack.id, data);
-        if (pack.id === "transit") { context.nextTransitFrame = 0; updateCredit(context); }
-        if (GBFS_IDS.includes(pack.id) && context.popupPack === pack.id
-            && !results.get(pack.id).features.some(feature => feature.id === context.selectedGbfs)) context.popup?.remove();
+        if (pack.id === "transit") context.nextTransitFrame = 0;
+        if (pack.id === "transit" || pack.id === TAXI_ID) updateCredit(context);
+        if (AVAILABILITY_IDS.includes(pack.id) && context.popupPack === pack.id
+            && !results.get(pack.id).features.some(feature => feature.id === context.selectedAvailability)) context.popup?.remove();
         context.tracks.get(pack.id)?.ingest(data);
         if (hasParsedStyle(context)) installIntelLayers(map, pack, animatedData(context, pack.id, data).data);
         if (pack.id === "notams" && context.popupPack === pack.id) {
@@ -1374,9 +1427,10 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
           map.getSource(sourceId(pack.id))?.setData(visibleData(pack.id, old || EMPTY()));
           if (context.popupPack === pack.id) context.popup?.remove();
         }
-        if (pack.id === "transit" || GBFS_IDS.includes(pack.id)) {
+        if (pack.id === "transit" || AVAILABILITY_IDS.includes(pack.id)) {
           map.getSource(sourceId(pack.id))?.setData(animatedData(context, pack.id, old || EMPTY()).data);
-          if (GBFS_IDS.includes(pack.id) && context.popupPack === pack.id) context.popup?.remove();
+          if (AVAILABILITY_IDS.includes(pack.id) && context.popupPack === pack.id) context.popup?.remove();
+          if (pack.id === TAXI_ID) updateCredit(context);
         }
         results.set(pack.id, visibleData(pack.id, old?.features?.length ? {...old, status: "stale", error: failure} : {status: "error", error: failure}));
       } finally {
@@ -1500,14 +1554,17 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
     if (!selected) { clearTrafficTrack(context.map); return; }
     const pack = packById(selected.pack);
     const visible = animatedData(context, selected.pack, context.data.get(selected.pack) || EMPTY()).data.features;
-    const feature = enabled.has(selected.pack) && pack?.configured !== false
+    const active = enabled.has(selected.pack) && pack && pack.configured !== false;
+    const feature = active
       ? visible.find(item => trafficKey(item) === selected.key) : null;
     const transit = selected.pack === "transit";
-    if (!feature && (!transit || !enabled.has(selected.pack))) {
+    const taxi = selected.pack === TAXI_ID;
+    if (!feature && (!active || !(transit || taxi) || taxi && context.map.getZoom() < pack.min_zoom)) {
       closeTrafficDrawer(context);
       return;
     }
-    const route = context.tracks.get(selected.pack).route(selected.key, Date.now()/1000, selected.history);
+    if (taxi && !feature && selected.following) setTrafficFollow(context, false);
+    const route = context.tracks.get(selected.pack)?.route(selected.key, Date.now()/1000, selected.history) || {data: EMPTY()};
     context.map.getSource(sourceId(selected.pack))?.setData({type: "FeatureCollection", features: visible});
     if (transit) {
       const reference = selected.feature.properties.trip_ref;
@@ -1532,8 +1589,13 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
       context.drawer.hidden = false;
       context.followButton.textContent = selected.following ? "Pause follow" : "Resume follow";
       context.followButton.dataset.following = String(selected.following);
+      context.followButton.hidden = taxi && !selected.feature.properties.identity;
+      context.followButton.disabled = taxi && !feature;
+      context.trackButton.hidden = taxi;
       context.trackButton.disabled = !route.data.features.length;
       context.trackButton.textContent = selected.tripRoute ? "Show route" : "Show track";
+      context.navigateButton.hidden = !taxi || !navigateToTaxi;
+      context.navigateButton.disabled = !feature;
       context.centerButton.title = feature ? "Center on the selected target" : "Center on the last position";
       replaceTrafficDetails(context.drawerBody, intelFeatureHtml(trafficDetailFeature(context, feature || selected.feature, selected.pack,
         {track_label: route.label, position_pending: !feature}), pack, results.get(selected.pack)));
@@ -1597,12 +1659,14 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
           <button type="button" data-traffic-follow>Pause follow</button>
           <button type="button" data-traffic-center>Center</button>
           <button type="button" data-traffic-track disabled>Show track</button>
+          <button type="button" data-traffic-navigate title="Directions to the latest reported position" hidden>Navigate</button>
           <button type="button" data-traffic-close aria-label="Close traffic details">×</button>
         </div>`;
       context.drawerBody = context.drawer.querySelector(".intel-traffic-drawer-body");
       context.followButton = context.drawer.querySelector("[data-traffic-follow]");
       context.centerButton = context.drawer.querySelector("[data-traffic-center]");
       context.trackButton = context.drawer.querySelector("[data-traffic-track]");
+      context.navigateButton = context.drawer.querySelector("[data-traffic-navigate]");
       context.centerButton.addEventListener("click", () => {
         const selected = context.selectedTraffic;
         if (!selected) return;
@@ -1612,9 +1676,18 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
         schedule(context, 0);
       });
       context.trackButton.addEventListener("click", () => showTrafficPath(context));
+      context.navigateButton.addEventListener("click", () => {
+        const selected = context.selectedTraffic;
+        if (!navigateToTaxi || selected?.pack !== TAXI_ID) return;
+        const data = context.data.get(TAXI_ID) || EMPTY();
+        const current = visibleData(TAXI_ID, data).features.find(item => trafficKey(item) === selected.key);
+        if (!current) { updateTrafficTrack(context); return; }
+        setTrafficFollow(context, false);
+        navigateToTaxi(current);
+      });
       context.followButton.addEventListener("click", () => {
         const selected = context.selectedTraffic;
-        if (!selected) return;
+        if (!selected || context.followButton.hidden || context.followButton.disabled) return;
         setTrafficFollow(context, !selected.following);
         updateTrafficTrack(context);
       });
@@ -1661,14 +1734,15 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
       const id = IDS.find(id => feature.layer.id.startsWith(`${PREFIX}${id}-`));
       const pack = packById(id);
       if (!pack || !isEnabled(id)) return;
-      if (TRAFFIC_IDS.includes(id) || id === "transit") {
+      if (TRAFFIC_IDS.includes(id) || id === "transit" || id === TAXI_ID) {
         closeTrafficDrawer(context);
         const key = trafficKey(feature);
         const observed = context.data.get(id)?.features.find(item => trafficKey(item) === key);
         // Rendered IDs may be MapLibre IDs and coordinates may be predicted.
         const coordinates = [feature.properties.reported_lon, feature.properties.reported_lat];
         const original = observed || {...feature, geometry: {...feature.geometry, coordinates: coordinates.every(Number.isFinite) ? coordinates : feature.geometry.coordinates}};
-        const selected = {pack: id, key, feature: original, following: true, recenter: true};
+        const following = id !== TAXI_ID || Boolean(original.properties.identity);
+        const selected = {pack: id, key, feature: original, following, recenter: following};
         context.selectedTraffic = selected;
         updateTrafficTrack(context);
         if ((id === "flights" || id === "vessels") && context.selectedTraffic === selected) {
@@ -1699,7 +1773,7 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
           `<details class="intel-notam-overlap"><summary>${escape([notice.properties.notice_number, notice.properties.category_label, notice.properties.title !== notice.properties.notice_number ? notice.properties.title : ""].filter(Boolean).join(" · "))}</summary>${intelFeatureHtml(notice, pack, result)}</details>`).join("")}</div>`;
       }
       let anchor = event.lngLat;
-      if (GBFS_IDS.includes(id) && feature.geometry.type === "Point") {
+      if (AVAILABILITY_IDS.includes(id) && feature.geometry.type === "Point") {
         const [lon, lat] = feature.geometry.coordinates;
         anchor = [lon + Math.round((event.lngLat.lng - lon) / 360) * 360, lat];
       }
@@ -1713,7 +1787,7 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
         context.selectedRoad = null;
       });
       if (id === "roads") context.selectedRoad = feature.properties?.road_id || feature.id;
-      if (GBFS_IDS.includes(id)) context.selectedGbfs = feature.id;
+      if (AVAILABILITY_IDS.includes(id)) context.selectedAvailability = feature.id;
     };
     context.onRemove = () => detachMap(map);
     map.on("style.load", context.onStyle);
@@ -1768,6 +1842,19 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
     if (enabled.has("transit")) for (const context of maps.values()) if (isVisible(context) && !context.needsRefresh) void refreshMap(context, false, "transit");
   }
   function pollTraffic() {
+    if (enabled.has(TAXI_ID)) for (const context of maps.values()) {
+      const data = context.data.get(TAXI_ID);
+      if (!data?.features.length || !isVisible(context) || data.expires_at > Date.now() / 1000) continue;
+      const visible = visibleData(TAXI_ID, data);
+      const expired = visible.features.length
+        ? {...visible, expires_at: Math.min(...visible.features.map(({properties}) => properties.expires_at))}
+        : {...visible, status: "error", error: "Taxi availability snapshot expired"};
+      context.data.set(TAXI_ID, expired);
+      context.map.getSource(sourceId(TAXI_ID))?.setData(expired);
+      if (context.selectedTraffic?.pack === TAXI_ID) updateTrafficTrack(context);
+      updateCredit(context);
+      if (!context.requests.has(TAXI_ID)) { results.set(TAXI_ID, expired); renderStatus(); }
+    }
     if (enabled.has("notams")) for (const context of maps.values()) {
       const source = context.map.getSource(sourceId("notams")), original = context.data.get("notams");
       if (!source || !original || !isVisible(context)) continue;
@@ -1808,6 +1895,7 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
   function setPaused(value) {
     if (paused === value) return;
     paused = value;
+    notifyPlaces();
     ++catalogueGeneration;
     syncTimers();
     if (paused) trafficAnimator.stop();
@@ -1823,7 +1911,16 @@ export function createIntelPacks({button = null, panel = null, sources = null, o
     trafficAnimator.start();
   });
   const ready = refresh();
-  return {ready, attachMap, setPaused, setMapPaused, refresh, setEnabled, setRoadFilters, setDrivingRoads, setFirmsDays, setGdacsTypes, setNotamCategories, setNotamView, setTrafficFilters, updateCredentials, getState: () => ({packs: currentPacks(), settings: {road_filters: roadFilters, firms_days: firmsDays, gdacs_types: [...gdacsTypes], notam_categories: [...notamCategories], notam_view: notamView, traffic_filters: trafficFilters, ahn_mode: ahnMode}, results: Object.fromEntries(results)}), destroy() {
+  const places = {
+    snapshot: placesSnapshot, load: loadPlaces,
+    setEnabled: value => setEnabled("military", value),
+    subscribe(listener) {
+      placesListeners.add(listener);
+      listener(enabled.has("military") && !paused);
+      return () => placesListeners.delete(listener);
+    },
+  };
+  return {ready, places, attachMap, setPaused, setMapPaused, refresh, setEnabled, setRoadFilters, setDrivingRoads, setFirmsDays, setGdacsTypes, setNotamCategories, setNotamView, setTrafficFilters, updateCredentials, getState: () => ({packs: currentPacks(), settings: {road_filters: roadFilters, firms_days: firmsDays, gdacs_types: [...gdacsTypes], notam_categories: [...notamCategories], notam_view: notamView, traffic_filters: trafficFilters, ahn_mode: ahnMode}, results: Object.fromEntries(results)}), destroy() {
     destroyed = true; ++catalogueGeneration; syncTimers();
     for (const timer of autosaveTimers.values()) clearTimeout(timer);
     trafficAnimator.destroy();

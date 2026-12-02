@@ -23,13 +23,14 @@ from .live_voice import LIVE_VOICE_MAX_CHUNK, LiveVoiceError
 from .live_heading import HeadingClient, clock_ms, interval as heading_interval, TTL_MS
 from .offline_maps import OFFLINE_MAP_MAX_TILES, OFFLINE_MAP_MAX_ZOOM, OfflineMapError, OfflineMapStore
 from .offline_routing import offline_routing_router
-from .intel_packs import SHARED_INTEL_BYTES, SHARED_INTEL_KEYS, intel_router
+from .intel_packs import GOOGLE_TILES_KEY, SHARED_INTEL_BYTES, SHARED_INTEL_KEYS, intel_router
+from .map_files import MapFileLibrary, RPC_PATH as MAP_FILES_RPC, map_file_router
 from .landmarks import landmark_router
 from .outbox import FieldOutbox
 from .protocol import ProtocolError, new_event
 from .ptt import PTT_MAX_BYTES, PTTError, PTTStore
 from .qr import decode_join_code_image, join_code_svg
-from .store import EventStore, PrivateMessageStore
+from .store import EventStore, PrivateMessageStore, apply_marker_move
 from .team import TeamCodeError, TeamMembership, TeamProfile, decode_join_code
 from .tasks import TaskError, TaskStore
 from .transport import FieldSender, GatewayReceiver, _load_or_create_identity, parse_operator_status
@@ -114,6 +115,7 @@ def create_node_app(
     event_loop: asyncio.AbstractEventLoop | None = None
     waypoint_arrivals = WaypointArrivalDetector()
     offline_maps = OfflineMapStore(data_dir / "offline-maps")
+    map_files = MapFileLibrary(data_dir)
     offline_download_tasks: dict[str, asyncio.Task[None]] = {}
 
     def active_gateway() -> GatewayReceiver | None:
@@ -208,6 +210,8 @@ def create_node_app(
                     )
                 if field_outbox is not None:
                     field_outbox.remove(clean_event["id"])
+                if isinstance(event.get("position_view"), dict):
+                    cache.cache_report_view(clean_event["id"], event["position_view"], "position_view")
                 if isinstance(event.get("report_view"), dict):
                     cache.cache_report_view(clean_event["id"], event["report_view"])
             except (KeyError, TypeError, ValueError):
@@ -470,6 +474,26 @@ def create_node_app(
             reply = (f'{{"{pack_id}":{header},"features":[{",".join(packed)}]}}}}').encode()
             return reply if len(reply) <= SHARED_INTEL_BYTES else b'{"error":"Shared map response is too large"}'
 
+        def google_3d_access(path, data, request_id, link_id, remote_identity, requested_at):
+            error = gateway._identity_error(remote_identity)
+            if error is not None:
+                return error
+            intel = getattr(app.state, "host_intel", public_intel.store)
+            return json.dumps({GOOGLE_TILES_KEY: intel.google_tiles_key(shared=True)}).encode()
+
+        gateway.destination.register_request_handler("/intel/google-3d", response_generator=google_3d_access, allow=RNS.Destination.ALLOW_ALL)
+        def shared_map_file(path, data, request_id, link_id, remote_identity, requested_at):
+            if not gateway.member_allowed(remote_identity):
+                return {"error": "Team membership approval required", "status": 403}
+            try:
+                result = getattr(app.state, "host_map_files", map_files).reply(data)
+            except FileNotFoundError:
+                return {"error": "Map file no longer available", "status": 404}
+            except (OSError, ValueError):
+                return {"error": "Could not load map file", "status": 503}
+            return result if gateway.member_allowed(remote_identity) else {"error": "Team membership approval required", "status": 403}
+
+        gateway.destination.register_request_handler(MAP_FILES_RPC, response_generator=shared_map_file, allow=RNS.Destination.ALLOW_ALL)
         for pack_id in SHARED_INTEL_KEYS:
             gateway.destination.register_request_handler(f"/intel/{pack_id}", response_generator=shared_intel, allow=RNS.Destination.ALLOW_ALL)
         if role == "field" and not replication_root:
@@ -519,14 +543,14 @@ def create_node_app(
             map_admin = target["sender_hash"] != service.identity.hash.hex()
             if map_admin and not field_has_admin():
                 raise ProtocolError("only the reporter or a team admin can remove this automatic report")
-        if event["type"] in {"marker.deleted", "drawing.deleted"}:
+        if event["type"] in {"marker.deleted", "drawing.deleted", "marker.moved"}:
             kind = event["type"].split(".", 1)[0]
             target = cache.map_event(event[f"{kind}_id"], f"{kind}.created")
             if target is None:
                 raise FileNotFoundError("Map item not found")
             map_admin = target["sender_hash"] != service.identity.hash.hex()
             if map_admin and not field_has_admin():
-                raise PermissionError("Only the author or a team admin can remove this map item")
+                raise PermissionError("Only the author or a team admin can edit this map item")
         cache.insert(
             event,
             service.identity.hash.hex(),
@@ -561,10 +585,13 @@ def create_node_app(
                     raise TimeoutError("Reticulum delivery was not accepted")
             except (PermissionError, ProtocolError, RuntimeError, TimeoutError, ValueError) as exc:
                 field_outbox.failed(event["id"], str(exc))
+                # An older host can reject move events while still accepting messages.
+                if event["type"] == "marker.moved" and isinstance(exc, (PermissionError, ProtocolError)):
+                    continue
                 break
             field_outbox.remove(event["id"])
             if cache is not None:
-                moderated = event["type"] in {"report.dismissed", "marker.deleted", "drawing.deleted"}
+                moderated = event["type"] in {"report.dismissed", "marker.deleted", "drawing.deleted", "marker.moved"}
                 cache.mark_verified(
                     event["id"],
                     packet_hash=delivery.get("packet_hash"),
@@ -866,6 +893,10 @@ def create_node_app(
         can_manage_sharing=lambda request: isinstance(service, GatewayReceiver) or field_hosts_team(),
     )
     app.include_router(public_intel)
+    app.include_router(map_file_router(
+        map_files, lambda request: intel_host(), local_membership_request,
+        lambda request: isinstance(service, GatewayReceiver) or field_hosts_team(),
+    ))
     app.state.intel_host = intel_host
     app.include_router(landmark_router())
     offline_routes = offline_routing_router(data_dir)
@@ -2074,6 +2105,8 @@ def create_node_app(
             event_type = str(body.pop("type", ""))
             if event_type in {"navigation.updated", "navigation.stopped"}:
                 raise ProtocolError("Use the navigation endpoint to share a route")
+            if event_type == "marker.moved":
+                raise ProtocolError("Use the marker position endpoint")
             if event_type == "marker.status" or (event_type == "marker.created" and body.get("report_status") == "cleared"):
                 raise ProtocolError("Report status changes are no longer supported")
             if event_type == "marker.created":
@@ -2123,6 +2156,36 @@ def create_node_app(
             raise HTTPException(status_code=503, detail="Navigation storage is unavailable")
         since = team_profile.created_at if (command_ready or field_hosts_team()) else None
         return selected, service.identity.hash.hex(), since
+
+    marker_move_lock = asyncio.Lock()
+
+    @app.put("/api/map/markers/{marker_id}/position")
+    async def move_marker(marker_id: str, request: Request):
+        selected, sender, since = navigation_context()
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or set(body) != {"lat", "lon", "previous"}:
+                raise ProtocolError("Provide the new position and the previous move ID")
+            async with marker_move_lock:
+                marker = selected.movable_marker(marker_id)
+                if marker is None or (since and marker["network"]["received_at"] < since):
+                    raise HTTPException(404, "This point is no longer available to move")
+                if marker["network"]["sender_hash"] != sender and role != "gateway" and not field_has_admin():
+                    raise HTTPException(403, "Only the author or a team admin can move this point")
+                previous = marker.get("position_view", {})
+                if previous.get("update_id", "") != body["previous"]:
+                    raise HTTPException(409, "This point has moved. Reopen it to use the latest position.")
+                event = new_event("marker.moved", user_profile.callsign, marker_id=marker_id,
+                                  lat=body["lat"], lon=body["lon"], move_revision=previous.get("revision", 0) + 1)
+                if isinstance(service, GatewayReceiver):
+                    delivery = await asyncio.to_thread(service.publish_event, event)
+                else:
+                    delivery = await asyncio.to_thread(publish_field_event_sync, event, linked=True)
+                    schedule_field_outbox_flush()
+            apply_marker_move(marker, event)
+            return {"event": event, "delivery": delivery, "position_view": marker["position_view"]}
+        except (ProtocolError, TypeError, json.JSONDecodeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.get("/api/navigation")
     async def navigation_plans() -> dict[str, Any]:

@@ -133,9 +133,9 @@ test("walking uses an actual foot routing graph, never the driving server", () =
 test("manual recenter occurs before network send and not on automatic fixes", () => {
   const app = readFileSync(new URL("../src/retium/static/app.js", import.meta.url), "utf8");
   const manual = app.slice(app.indexOf("function transmitPosition("), app.indexOf('$("mapSharePosition").addEventListener'));
-  assert.ok(manual.indexOf("recenterKnownLocation()") < manual.indexOf("navigator.geolocation.getCurrentPosition"), "Locate must pan on its cached device fix before a fresh GPS request");
+  assert.match(manual, /recenterKnownLocation\(\)[\s\S]*freshLocationPosition\(\)/, "Locate must pan on its cached device fix before a fresh GPS request");
   assert.ok(manual.indexOf("localMapPositionHasCentered = true") < manual.indexOf("updateLocalMapPosition(position)"));
-  assert.ok(manual.indexOf("recenterOnFix(") < manual.indexOf("await send("));
+  assert.match(manual, /recenterCurrentLocation\(position\)[\s\S]*await send\(/);
   assert.equal(app.match(/recenterCurrentLocation\(/g).length, 3, "cached and fresh fixes use the same map-ready recenter helper");
   assert.doesNotMatch(app, /currentNavigationMap/);
   assert.match(app, /function renderFieldMap\(events, \{preserveView = localMapPositionHasCentered\}/, "a later feed acknowledgement must not undo the manual camera choice");

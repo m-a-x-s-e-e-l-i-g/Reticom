@@ -1,3 +1,5 @@
+import {markerImageName} from "./marker-symbols.js";
+
 const EARTH_RADIUS_METERS = 6371000;
 
 export const AUTOMATIC_REPORT_MAX_DISTANCE_METERS = 5000;
@@ -16,7 +18,7 @@ const NUMBER_WORDS = {one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven:
 const REPORTS = [
   {type: "road-blocked", match: /\b(?:road\s+(?:is\s+)?blocked|blocked\s+road)\b/, label: "ROAD BLOCKED", markerType: "obstacle", symbol: "OBS", color: "#c46855", ttl: 6 * 3600, shape: "road-block"},
   {type: "casualty", match: /\b(?:casualty|casualties)(?:\s+(?:at|on))?\b/, label: "CASUALTY", markerType: "medical", symbol: "MED", color: "#d5d1bd", ttl: 2 * 3600, state: "REPORTED"},
-  {type: "medevac", match: /\b(?:need\s+(?:an\s+)?evacuation|request(?:ing)?\s+(?:an\s+)?evacuation|medevac)\b/, label: "MEDEVAC", markerType: "medical evacuation", symbol: "EVAC", color: "#d5d1bd", ttl: 2 * 3600, state: "PICKUP REQUESTED"},
+  {type: "medevac", match: /\b(?:need\s+(?:an\s+)?evacuation|request(?:ing)?\s+(?:an\s+)?evacuation|medevac)\b/, label: "MEDICAL EVACUATION REQUEST", markerType: "medical evacuation", symbol: "EVAC", color: "#d5d1bd", ttl: 2 * 3600, state: "PICKUP REQUESTED"},
   {type: "evac-point", match: /\b(?:(?:evac(?:uation)?|extract(?:ion)?)\s+(?:point|zone)|pickup\s+(?:point|zone))\b|^evac$/, label: "EVAC POINT", markerType: "evacuation point", symbol: "EVAC", color: "#d5d1bd", ttl: 4 * 3600, state: "DESIGNATED"},
   {type: "medical-point", match: /\b(?:medical|medic|aid)\s+(?:point|station)\b/, label: "MEDICAL POINT", markerType: "medical point", symbol: "MED", color: "#d5d1bd", ttl: 8 * 3600, state: "DESIGNATED"},
   {type: "rally-point", match: /\brally(?:\s+point)?\b/, label: "RALLY POINT", markerType: "rally point", symbol: "RP", color: "#a79669", ttl: 4 * 3600},
@@ -27,7 +29,7 @@ const REPORTS = [
   {type: "vehicle-disabled", match: /\bvehicle\s+(?:is\s+)?disabled\b/, label: "VEHICLE DISABLED", markerType: "disabled vehicle", symbol: "VEH", color: "#c79558", ttl: 4 * 3600},
   {type: "unit-moving", match: /\b(?:unit|we|i)\s+(?:is\s+|are\s+|am\s+)?moving\b/, label: "UNIT MOVING", markerType: "movement heading", symbol: "MOV", color: "#718d80", ttl: 20 * 60, shape: "heading", defaultDistance: 180},
   {type: "possible-movement", match: /\bpossible\s+movement\b/, label: "POSSIBLE MOVEMENT", markerType: "uncertain contact", symbol: "?", color: "#c79558", ttl: 30 * 60, shape: "uncertainty", defaultDistance: 300},
-  {type: "drone-spotted", match: /\b(?:drone|uas|uav)\s+(?:spotted|observed|seen)\b/, label: "AERIAL OBSERVATION", markerType: "drone observation", symbol: "UAV", color: "#c46855", ttl: 30 * 60, shape: "direction", defaultDistance: 300},
+  {type: "drone-spotted", match: /\b(?:drone|uas|uav)\s+(?:spotted|observed|seen)\b/, label: "AERIAL OBSERVATION", markerType: "drone observation", symbol: "UAV", color: "#98abb5", ttl: 30 * 60, shape: "direction", defaultDistance: 300},
   {type: "fire-smoke", match: /\b(?:fire\s+(?:or|and)\s+smoke|fire|smoke)\b/, label: "FIRE / SMOKE", markerType: "hazard", symbol: "FIRE", color: "#c46855", ttl: 60 * 60, shape: "hazard-area", defaultDistance: 180},
   {type: "radio-dead-zone", match: /\b(?:radio|comms?|communications?)\s+(?:dead\s+zone|blackspot|black\s+spot)\b/, label: "RADIO DEAD ZONE", markerType: "communications warning", symbol: "COM", color: "#9d7892", ttl: 6 * 3600, shape: "warning-area"},
   {type: "supply-cache", match: /\b(?:supply|ammo|ammunition)\s+cache\b/, label: "SUPPLY CACHE", markerType: "logistics", symbol: "SUP", color: "#a79669", ttl: 12 * 3600},
@@ -36,10 +38,10 @@ const REPORTS = [
   {type: "water-point", match: /\b(?:water|watering)\s+point\b/, label: "WATER POINT", markerType: "sustainment", symbol: "H2O", color: "#668995", ttl: 12 * 3600},
   {type: "route-compromised", match: /\broute\s+([a-z0-9][a-z0-9 -]{0,24}?)\s+(?:is\s+)?compromised\b/, label: "ROUTE COMPROMISED", markerType: "route warning", symbol: "RTE", color: "#c46855", ttl: 4 * 3600, shape: "route-warning"},
   {type: "bridge-damaged", match: /\bbridge\s+(?:is\s+)?damaged\b/, label: "BRIDGE DAMAGED", markerType: "damaged infrastructure", symbol: "BRG", color: "#c46855", ttl: 8 * 3600},
-  {type: "search-area", match: /\bsearch\s+(?:this|the)\s+area\b/, label: "SEARCH AREA", markerType: "search sectors", symbol: "SAR", color: "#a79669", ttl: 4 * 3600, shape: "search-area"},
+  {type: "search-area", match: /\bsearch\s+(?:this|the)\s+area\b/, label: "SEARCH AREA", markerType: "search location", symbol: "SAR", color: "#a79669", ttl: 4 * 3600},
   {type: "last-seen", match: /\blast\s+seen\s+(?:here|at\s+(?:this|my)\s+(?:position|location))\b/, label: "LAST KNOWN POSITION", markerType: "last known position", symbol: "LKP", color: "#c79558", ttl: 30 * 60, shape: "last-known"},
   {type: "hold-line", match: /\bhold\s+(?:north|south|east|west|northeast|northwest|southeast|southwest|ne|nw|se|sw)\s+of\s+(?:this\s+|the\s+)?road\b/, label: "HOLD LINE", markerType: "temporary boundary", symbol: "HOLD", color: "#a79669", ttl: 2 * 3600, shape: "phase-line", defaultDistance: 100},
-  {type: "contact", match: /\bcontact\b/, label: "CONTACT", markerType: "contact estimate", symbol: "ENY", color: "#c46855", ttl: 30 * 60, shape: "contact"},
+  {type: "contact", match: /\bcontact\b/, label: "CONTACT", markerType: "contact estimate", symbol: "?", color: "#efcd6d", ttl: 30 * 60, shape: "contact"},
 ];
 
 function normalize(message) {
@@ -90,7 +92,7 @@ export function parseAutomaticReport(message) {
   const distance = explicitDistance ?? definition.defaultDistance ?? 0;
   const directionLabel = direction ? direction.toUpperCase() : "";
   const distanceLabel = distance >= 1000 ? `${distance / 1000} KM` : distance ? `${distance} M` : "";
-  const contactLabel = definition.type === "contact" ? `CONTACT ${directionLabel} · ${distanceLabel}` : "";
+  const contactLabel = definition.type === "contact" ? `UNKNOWN CONTACT ${directionLabel} · ${distanceLabel}` : "";
   return {
     action: "create",
     type: definition.type,
@@ -191,6 +193,7 @@ export function buildAutomaticReportFeatures(report, origin, meta = {}) {
   const fadeOpacity = report.type === "last-seen"
     ? Math.max(0.14, Math.min(0.78, 0.78 * (1 - observationAge / report.ttlSeconds)))
     : 0.94;
+  const markerImage = markerImageName(report.type);
   const base = {
     id: meta.id || "",
     reportId: meta.id || "",
@@ -206,6 +209,7 @@ export function buildAutomaticReportFeatures(report, origin, meta = {}) {
     automatic: true,
     reportType: report.type,
     symbol: report.symbol,
+    ...(markerImage ? {markerImage} : {}),
     color: report.color,
     state: report.state,
     approximate: report.approximate,
@@ -235,13 +239,6 @@ export function buildAutomaticReportFeatures(report, origin, meta = {}) {
     add("auto-area", circle(target, 120), {areaStyle: "warning"});
   } else if (report.shape === "route-warning") {
     add("auto-line", {type: "LineString", coordinates: lineAcross(origin, 0, 250)}, {lineStyle: "blocked"});
-  } else if (report.shape === "search-area") {
-    const north = projectPoint(target, 0, 180);
-    const east = projectPoint(target, 90, 180);
-    const south = projectPoint(target, 180, 180);
-    const west = projectPoint(target, 270, 180);
-    add("auto-area", circle(target, 180, 4), {areaStyle: "search"});
-    add("auto-line", {type: "MultiLineString", coordinates: [[north, south], [east, west]]}, {lineStyle: "sector"});
   } else if (report.shape === "phase-line") {
     add("auto-line", {type: "LineString", coordinates: lineAcross(target, bearing, 250)}, {lineStyle: "phase"});
   }

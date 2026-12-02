@@ -167,6 +167,7 @@ Command uses the map as a desktop canvas instead of forcing the operator through
   - Online imagery for rapid visual orientation.
   - Team overlays, trails, markers and grid remain visible above it.
   - Bulk offline satellite storage is intentionally unavailable because of provider restrictions.
+- **Google 3D Tiles** — In **Map layers → Data source settings**, enter a billing-enabled key for the **Map Tiles API** from a project eligible for Photorealistic 3D Tiles. The **3D** button appears in Field or Command when this device has a key or an approved team host shares one. The viewer opens at the current map position. **Go to current position** centers the camera on the device, and **Back to map** returns to the area you explored. Team markers and operators appear in 3D. On a team map, select **Add waypoint**, line up the crosshair and select **Place here** to save a team waypoint. See [Google Cloud setup](https://developers.google.com/maps/documentation/tile/get-api-key) and [EEA availability](https://developers.google.com/maps/comms/eea/map-tiles).
 
 - **Terrain contours**
   - Height lines labelled in metres.
@@ -221,14 +222,14 @@ Examples the report engine understands include:
 - `Let's meet by the nearest church` → local landmark resolution within a bounded search.
 - `Road blocked 200 metres east` → obstacle and route warning.
 - `Casualty at my position` → medical marker with reporter and time.
-- `Need evacuation here` → EVAC marker.
+- `Need evacuation here` → medical evacuation request.
 - `Landing zone clear, 300 metres south` → LZ with status and bearing.
 - `Possible movement northwest` → uncertainty sector rather than false precision.
 - `Drone spotted west, 500 metres` → UAV observation and bearing.
 - `Radio dead zone here` → communications warning.
 - `Supply cache at this location` → logistics marker.
 - `Route Alpha compromised` → named route warning.
-- `Search this area` → search-area geometry.
+- `Search this area` → a search location. Choose **Draw search boundary** in the marker palette to share a known perimeter.
 - `Cancel last contact` → clears that speaker's latest matching automatic report.
 
 Distances accept compact/spaced metres, kilometres and clicks/klicks, including decimals. Explicit distances must include a direction and remain within the configured 1–5,000 metre bound. Projection normally requires the reporter's position from the last ten minutes. Landmark failure leaves the report visible without fabricating geometry.
@@ -340,7 +341,7 @@ Comparison references: [official TAK overview](https://tak.gov/), [official TAK 
 - Command is a trusted mailbox/relay for offline recipients.
 - Private text/PTT is displayed only to sender and addressed Field identity, but **Command can process its contents; this is not host-blind end-to-end encryption**.
 - Public TCP entrypoints can observe IP addresses, timing and traffic volume, but not protected application payloads.
-- Provider credentials, map choices, TTS voices, transcription caches and downloaded maps stay device-local.
+- The host stores provider credentials locally. With provider sharing enabled, approved members can request its Google 3D Tiles key. Map choices, TTS voices, transcription caches and downloaded maps stay device-local.
 - The local HTTP/WebSocket control plane must remain loopback-bound or otherwise private; do not expose it directly to an untrusted network.
 
 Current prototype limits:
@@ -358,14 +359,15 @@ Current prototype limits:
 - Live team PTT uses an authenticated Channel and low-bitrate Opus/WebM fragments.
 - If the live route disappears, the same hold falls back to reliable clips of up to **8 seconds**.
 - Swiping cancels buffered recording or stops future live audio; already received audio cannot be recalled.
+- Voice Focus uses RNNoise on outgoing live and recorded PTT. It defaults to on and can be turned off in **User settings → Voice messages**.
 - Command runs `faster-whisper` locally and caches results by audio hash.
-- The default transcription language is English because short-clip language detection can be unreliable.
+- Command defaults to English. Android uses a bundled multilingual model and detects the spoken language by default.
 - Command can pass grounded structured references to a local Ollama model; speech audio and text do not go to a cloud model.
 
 ```powershell
-$env:RETICOM_TRANSCRIPTION_LANGUAGE = "nl"   # Dutch; default: en
-$env:RETICOM_TRANSCRIPTION_LANGUAGE = "auto" # Automatic detection
-$env:RETICOM_TRANSCRIPTION_MODEL = "base"    # Default Whisper model
+$env:RETIUM_TRANSCRIPTION_LANGUAGE = "nl"   # Set Command to Dutch
+$env:RETIUM_TRANSCRIPTION_LANGUAGE = "auto" # Enable language detection in Command
+$env:RETIUM_TRANSCRIPTION_MODEL = "base"    # Default Command Whisper model
 ```
 
 See [transcription](docs/transcription.md), [local speech interpretation](docs/speech-markers.md) and [automatic marker rules](docs/automatic-markers.md).
@@ -517,4 +519,4 @@ Reticom is a working vertical slice and field prototype running on real Reticulu
 
 Copyright © 2026 [m-a-x-s-e-e-l-i-g](https://github.com/m-a-x-s-e-e-l-i-g). [CC BY-NC-ND 4.0](LICENSE): sharing requires attribution, noncommercial use and no distribution of modified versions. See `LICENSE` for the full terms.
 
-Bundled components retain their own licenses, including **geographiclib-mgrs — MIT**, **MapLibre GL JS — BSD-3-Clause**, **maplibre-contour — BSD-3-Clause** and the bundled Valhalla components documented beside their source.
+Bundled components retain their own licenses, including **geographiclib-mgrs — MIT**, **CesiumJS 1.147.0 — Apache-2.0**, **MapLibre GL JS — BSD-3-Clause**, **maplibre-contour — BSD-3-Clause** and the bundled Valhalla components documented beside their source.

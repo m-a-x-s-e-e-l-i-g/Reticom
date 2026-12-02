@@ -1,8 +1,9 @@
+import {markerTrail} from "./marker-trail.js";
 import {displayPositionSeries, locationTime} from "./location-filter.js";
 import {drawingFeatures} from "./map-drawings.js?v=20260905-2";
 import {withDisplayWaypointLabels} from "./map-labels.js";
-import {tacticalMarker, reportProperties} from "./marker-catalog.js?v=20261127-1";
-import {activeAutomaticReports, buildAutomaticReportFeatures, automaticReportOrigin} from "./automatic-reports.js?v=20260908-3";
+import {tacticalMarker, reportProperties} from "./marker-catalog.js?v=20261201-1";
+import {activeAutomaticReports, buildAutomaticReportFeatures, automaticReportOrigin} from "./automatic-reports.js?v=20261201-1";
 import {resolveReportLandmark} from "./report-landmarks.js?v=20260908-2";
 import {latestNavigationPlans, sharedNavigationFeatures} from "./shared-navigation-model.js";
 
@@ -90,7 +91,7 @@ export function allTeamsModel(teams, hidden = new Set(), now = Date.now() / 1000
       if (!series.length) continue;
       const latest = series.at(-1), profile = profiles.get(sender) || latest;
       add({type: "Point", coordinates: [latest.lon, latest.lat]}, latest, {
-        kind: "operator", label: profile.callsign, symbol: "", stale: !team.hosting || now - locationTime(latest) > 300,
+        kind: "operator", senderHash: sender, label: profile.callsign, symbol: "", stale: !team.hosting || now - locationTime(latest) > 300,
         description: `Last reported fix · accuracy ${Math.round(latest.accuracy || 100)} m`,
       });
       const track = series.filter((fix) => locationTime(latest) - locationTime(fix) <= 1800);
@@ -109,7 +110,9 @@ export function allTeamsModel(teams, hidden = new Set(), now = Date.now() / 1000
       if (event.type === "marker.created" && validPosition(event)) {
         const marker = tacticalMarker(event.marker_type);
         const report = reportProperties(event);
-        add({type: "Point", coordinates: [event.lon, event.lat]}, event, {color: marker?.color || color,
+        const trail = markerTrail(event);
+        if (trail) add(trail, event, {kind: "marker-trail", color: marker?.color || color});
+        add({type: "Point", coordinates: [event.lon, event.lat]}, event, {color: marker?.color || color, markerType: event.marker_type,
           symbol: marker?.symbol || ({waypoint: "WP", warning: "!", obstacle: "×", observation: "OBS", text: "T"})[event.marker_type] || "", kind: "marker", ...report,
           ...(report.isMapReport ? {description: `${event.callsign}${report.reportUrgent ? " · URGENT" : ""}${event.description ? ` · ${event.description}` : ""}`} : {}),
           ...(report.markerColor ? {color: report.markerColor} : {})});

@@ -39,6 +39,7 @@ LINK_EVENT_TYPES = {
     "drawing.created",
     "drawing.deleted",
     "marker.created",
+    "marker.moved",
     "marker.status",
     "marker.deleted",
     "message.deleted",
@@ -744,6 +745,8 @@ class GatewayReceiver:
             if event["type"] not in LINK_EVENT_TYPES:
                 raise ProtocolError("unsupported linked event")
             admin_moderation = False
+            if event["type"] == "marker.moved" and self.store.movable_marker(event["marker_id"]) is None:
+                raise ProtocolError("This point cannot be moved")
             if event["type"] == "report.dismissed":
                 target = self.store.automatic_report_source(event["message_id"])
                 if target is None:
@@ -762,7 +765,7 @@ class GatewayReceiver:
                     raise ProtocolError("message not found")
                 admin_moderation = True
             if (
-                event["type"] in {"marker.deleted", "marker.status"}
+                event["type"] in {"marker.deleted", "marker.status", "marker.moved"}
                 and not self.store.map_event_owned_by(
                     event["marker_id"], "marker.created", sender_hash
                 )
@@ -1050,7 +1053,7 @@ class GatewayReceiver:
                 return
             if not self.membership.approved(sender_hash):
                 raise ProtocolError("Team membership approval required")
-            if event["type"] in {"marker.status", "report.dismissed"}:
+            if event["type"] in {"marker.status", "report.dismissed", "marker.moved"}:
                 raise ProtocolError("report status changes require an identified Reticulum link")
             if event["type"] in {"private.message", "private.ptt"}:
                 raise ProtocolError("private communications require an identified Reticulum link")
@@ -1096,6 +1099,8 @@ class GatewayReceiver:
             raise ProtocolError("use the private Reticulum mailbox")
         envelope = sign_event(event, self.identity, packet_limit=False)
         verified_event, sender_hash = verify_envelope(envelope)
+        if verified_event["type"] == "marker.moved" and self.store.movable_marker(verified_event["marker_id"]) is None:
+            raise ProtocolError("This point cannot be moved")
         if verified_event["type"] == "report.dismissed" and self.store.automatic_report_source(verified_event["message_id"]) is None:
             raise ProtocolError("automatic report source not found")
         envelope_hash = RNS.Identity.full_hash(envelope).hex()
@@ -1146,6 +1151,8 @@ class GatewayReceiver:
         verified_event, sender_hash = verify_envelope(envelope)
         if verified_event["type"] in {"private.message", "private.ptt"}:
             raise ProtocolError("use the private Reticulum mailbox")
+        if verified_event["type"] == "marker.moved" and self.store.movable_marker(verified_event["marker_id"]) is None:
+            raise ProtocolError("This point cannot be moved")
         if verified_event["type"] == "report.dismissed":
             target = self.store.automatic_report_source(verified_event["message_id"])
             if target is None or (target["sender_hash"] != sender_hash and not admin):
@@ -1157,7 +1164,7 @@ class GatewayReceiver:
                 verified_event["message_id"], "chat.message"
             ):
                 raise ProtocolError("only the original sender can remove this message")
-        if verified_event["type"] in {"marker.deleted", "marker.status"} and not self.store.map_event_owned_by(
+        if verified_event["type"] in {"marker.deleted", "marker.status", "marker.moved"} and not self.store.map_event_owned_by(
             verified_event["marker_id"], "marker.created", sender_hash
         ):
             if not admin or self.store.map_event(
@@ -1174,7 +1181,7 @@ class GatewayReceiver:
         envelope_hash = RNS.Identity.full_hash(envelope).hex()
         received_at = int(time.time())
         moderation = admin and verified_event["type"] in {
-            "message.deleted", "marker.deleted", "marker.status", "drawing.deleted", "report.dismissed",
+            "message.deleted", "marker.deleted", "marker.status", "marker.moved", "drawing.deleted", "report.dismissed",
         }
         interface_name = (
             "Team admin · Authenticated Reticulum Link" if moderation else "Hosted Field origin · Reticulum feed"

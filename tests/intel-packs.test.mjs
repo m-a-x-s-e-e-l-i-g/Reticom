@@ -149,6 +149,86 @@ test("public transport installs and refreshes reported and estimated vehicle mar
   assert.equal(map.getSource(source), undefined);
 });
 
+test("the taxi drawer follows a known cab and routes to its latest reported position", async () => {
+  const map = new FakeMap(), controls = new Map(), moves = [], destinations = [];
+  const element = () => ({ownerDocument: {}, dataset: {}, setAttribute() {}, remove() {}, contains() { return false; },
+    addEventListener(event, fn) { this[event] = fn; },
+    querySelector(selector) {
+      if (!controls.has(selector)) controls.set(selector, element());
+      return controls.get(selector);
+    }});
+  map.getContainer = () => ({ownerDocument: {createElement: element}, append() {}});
+  let center = {lng: 4, lat: 51};
+  map.getCenter = () => center;
+  map.project = location => {
+    const [x, y] = Array.isArray(location) ? location : [location.lng, location.lat];
+    return {x, y, dist: other => Math.hypot(x - other.x, y - other.y) * 100000};
+  };
+  map.jumpTo = ({center: next}) => { center = {lng: next[0], lat: next[1]}; moves.push(next); };
+  const now = Math.floor(Date.now() / 1000);
+  const anonymous = {...feature("taxi-position"), properties: {kind: "taxi",
+    source: "Singapore LTA", observed_at: now, expires_at: now + 120}};
+  const cab = {...feature("motion-token"), properties: {...anonymous.properties,
+    source: "Joie", taxi_type: "W", passenger_capacity: 5, identity: "hk-joie:motion-token",
+    vehicle_timestamp: true, observed_at: now - 12}};
+  const expired = {...feature("old-taxi"), properties: {...anonymous.properties, expires_at: now - 1}};
+  let features = [anonymous, cab, expired];
+  const controller = createIntelPacks({navigateToTaxi: feature => destinations.push(feature.geometry.coordinates),
+    fetchImpl: async url => response(url === "/api/intel-packs"
+      ? catalogue([pack("transit", false), pack("available-taxis")])
+      : {...empty, status: features.length ? "fresh" : "uncovered", features})});
+  try {
+    await controller.ready;
+    controller.attachMap(map);
+    await tick();
+    const source = map.getSource("public-intel-available-taxis");
+    const layer = map.getLayer("public-intel-available-taxis-icons");
+    assert.deepEqual(source.data.features, [anonymous, cab]);
+    assert.deepEqual(layer.layout["icon-image"].slice(0, 3), ["concat", "public-transit-", ["get", "kind"]]);
+    const body = controls.get(".intel-traffic-drawer-body");
+    const follow = controls.get("[data-traffic-follow]"), navigate = controls.get("[data-traffic-navigate]");
+    const click = feature => { map.rendered = [{...feature, layer}]; map.emit("click", {point: {}}); };
+    click(anonymous);
+    assert.match(body.innerHTML, /Feed updated.+anonymous positions/s);
+    assert.equal(follow.hidden, true);
+    assert.equal(moves.length, 0);
+    navigate.click();
+    assert.deepEqual(destinations, [[4, 51]]);
+
+    click(cab);
+    assert.match(body.innerHTML, /Wheelchair-accessible taxi · 5 passenger seats/);
+    assert.match(body.innerHTML, /Position reported \d+ s ago/);
+    assert.equal(follow.hidden, false);
+    assert.equal(follow.textContent, "Pause follow");
+    const newPoint = [4.02, 51.01];
+    features = [{...cab, properties: {...cab.properties, observed_at: now},
+      geometry: {type: "Point", coordinates: newPoint}}];
+    await controller.refresh();
+    await tick();
+    assert.deepEqual(moves.at(-1), newPoint);
+    navigate.click();
+    assert.deepEqual(destinations.at(-1), newPoint);
+    assert.equal(follow.textContent, "Resume follow");
+    follow.click();
+
+    // A replacement token at the exact same point must never take over follow.
+    features = [{...features[0], id: "new-token", properties: {...cab.properties, identity: "hk-joie:new-token"}}];
+    const previousMoves = moves.length;
+    await controller.refresh();
+    await tick();
+    assert.equal(moves.length, previousMoves);
+    assert.match(body.innerHTML, /Availability report ended/);
+    assert.equal(navigate.disabled, true);
+    navigate.click();
+    assert.equal(destinations.length, 2);
+
+    features = [];
+    await controller.refresh();
+    await tick();
+    assert.deepEqual(source.data.features, []);
+  } finally { controller.destroy(); }
+});
+
 test("parked vehicle icons stay visible through collisions and their popup uses the reported point", async () => {
   const map = new FakeMap();
   const point = feature("parked-bike");
@@ -887,7 +967,8 @@ test("UI keeps readable sources, blank password inputs and 44px mobile controls"
   const js = readFileSync(new URL("../src/retium/static/intel-packs.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../src/retium/static/intel-packs.css", import.meta.url), "utf8");
   assert.match(js, /type=\\?"password\\?"/);
-  assert.match(js, /Your settings and access keys stay on this device/);
+  assert.match(js, /Google 3D Tiles uses a key visible to the viewer/);
+  assert.match(js, /Other access keys stay on this device/);
   assert.match(js, /Not a verified team report/);
   assert.match(js, /Sentinel-1 TomoSAR analysis/);
   assert.match(js, /ids-dinamis\.data-terra\.org\/tomosar-services/);

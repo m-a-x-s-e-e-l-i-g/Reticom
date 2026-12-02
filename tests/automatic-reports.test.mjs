@@ -28,7 +28,7 @@ const reports = [
   ["Water available here", "water", "point"],
   ["Route Alpha compromised", "route-compromised", "route-warning"],
   ["Bridge damaged", "bridge-damaged", "point"],
-  ["Search this area", "search-area", "search-area"],
+  ["Search this area", "search-area", "point"],
   ["Last seen here ten minutes ago", "last-seen", "last-known"],
   ["Hold north of this road", "hold-line", "phase-line"],
   ["Contact north 100 meters", "contact", "contact"],
@@ -127,10 +127,12 @@ test("builds the requested point, line, area and sector geometries", () => {
   assert.equal(uncertain.at(-1).properties.symbol, "?");
 
   const search = buildAutomaticReportFeatures(parseAutomaticReport("Search this area"), origin, meta);
-  assert.deepEqual(search.map((feature) => feature.geometry.type), ["Polygon", "MultiLineString", "Point"]);
+  assert.deepEqual(search.map((feature) => feature.geometry), [{type: "Point", coordinates: origin}]);
 
   const contact = buildAutomaticReportFeatures(parseAutomaticReport("Contact north 100 meters"), origin, meta);
   assert.deepEqual(contact.map((feature) => feature.properties.kind), ["route", "contact"]);
+  assert.equal(contact.at(-1).properties.markerImage, "reticom-contact");
+  assert.match(contact.at(-1).properties.label, /^UNKNOWN CONTACT/);
 });
 
 test("cancel last report only removes that speaker's newest automatic report", () => {

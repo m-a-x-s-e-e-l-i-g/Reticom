@@ -109,3 +109,27 @@ test('All Teams retains a stopped host route as an explicitly stale last shared 
   assert.ok(model.features.features.every((feature) => feature.properties.stale));
   assert.match(model.features.features[0].properties.description, /shared road route/);
 });
+
+test('existing medical and contact reports use the same offline images across teams', () => {
+  const types = ['casualty', 'medical-point', 'evac-point', 'medevac', 'contact'];
+  const events = types.map(type => event(type, 'marker.created', {marker_type: type, label: type, lat: 50, lon: 4}));
+  events.push(event('cleared', 'marker.created', {marker_type: 'casualty', label: 'Casualty', lat: 50, lon: 4, report_status: 'cleared'}));
+  const features = allTeamsModel([team('a', events)], new Set(), now).features.features;
+  for (const type of types) {
+    assert.equal(features.find(f => f.properties.eventId === type).properties.markerImage, 'reticom-' + type);
+  }
+  const cleared = features.find(f => f.properties.eventId === 'cleared').properties;
+  assert.equal(cleared.markerImage, undefined);
+  assert.equal(cleared.symbol, '✓');
+});
+
+test('marker trail follows saved positions across the dateline and shares team visibility', () => {
+  const marker = event('pin', 'marker.created', {marker_type: 'waypoint', lon: -178, lat: 51,
+    position_view: {trail: [[179, 50], [179, 50], [-179, 51]]}});
+  const t = team('one', [marker]);
+  const features = allTeamsModel([t], new Set(), now).features.features;
+  const trail = features.find(f => f.properties.kind === 'marker-trail');
+  assert.deepEqual(trail.geometry.coordinates, [[179, 50], [181, 51], [182, 51]]);
+  assert.equal(features.filter(f => f.geometry.type === 'Point').length, 1);
+  assert.equal(allTeamsModel([t], new Set(['one']), now).features.features.length, 0);
+});

@@ -130,3 +130,17 @@ def test_stale_mission_snapshot_cannot_restore_a_removed_marker(tmp_path):
     transfer(publisher, inbox, source)
     assert cache.mission_events() == []
     source.close(); cache.close()
+
+def test_moved_point_survives_catchup_and_stale_snapshot(tmp_path):
+    source, backup, cache = [EventStore(tmp_path / name) for name in ("host", "backup", "field")]
+    marker = {**event("pin"), "marker_type": "waypoint"}
+    for db in (source, backup):
+        db.insert(marker, SENDER)
+    movement = {**event("move", "marker.moved"), "marker_id": "pin", "move_revision": 1, "lat": 51.123456}
+    source.insert(movement, SENDER)
+    inbox = MissionInbox(cache)
+    for host in (source, backup):
+        transfer(MissionPublisher(), inbox, host)
+        [pin] = cache.mission_events()
+        assert pin["position_view"]["trail"] == [[4, 51]]
+        assert (pin["id"], pin["lat"], pin["position_view"]["update_id"]) == ("pin", 51.123456, "move")

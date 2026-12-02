@@ -1,4 +1,4 @@
-import {tacticalMarker} from "./marker-catalog.js?v=20261127-1";
+import {tacticalMarker} from "./marker-catalog.js?v=20261201-1";
 
 export function reportDraft(type, location, description, urgent = false) {
   const marker = tacticalMarker(type);

@@ -47,6 +47,8 @@ import android.webkit.ValueCallback;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import com.google.mlkit.vision.barcode.common.Barcode;
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanner;
@@ -81,6 +83,8 @@ public final class MainActivity extends Activity {
     private ValueCallback<Uri[]> pendingFileChooser;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WebView webView;
+    private OnBackInvokedCallback backCallback;
+    private boolean backPending;
     private View startupScreen;
     private TextView startupStatus;
     private boolean startupStarted;
@@ -113,11 +117,20 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backCallback = this::handleBack;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+        }
         if (RetiumNodeService.isShuttingDown()) {
             finishAndRemoveTask();
             return;
         }
         FrameLayout container = createStartupScreen();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSplashScreen().setOnExitAnimationListener(splash ->
+                    splash.animate().alpha(0f).setDuration(120).withEndAction(splash::remove).start());
+        }
         container.getViewTreeObserver().addOnDrawListener(new ViewTreeObserver.OnDrawListener() {
             private boolean posted;
 
@@ -192,6 +205,9 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+        }
         if (hardwarePttReceiverRegistered) {
             unregisterReceiver(hardwarePttReceiver);
             hardwarePttReceiverRegistered = false;
@@ -501,7 +517,6 @@ public final class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (url.startsWith(LOCAL_URL)) {
-                    view.clearHistory();
                     emitCompassHeading();
                 }
             }
@@ -525,6 +540,7 @@ public final class MainActivity extends Activity {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
                 try { startActivityForResult(intent, ROUTING_FILE_REQUEST); }
                 catch (android.content.ActivityNotFoundException error) {
                     pendingFileChooser.onReceiveValue(null);
@@ -586,8 +602,17 @@ public final class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == ROUTING_FILE_REQUEST && pendingFileChooser != null) {
-            pendingFileChooser.onReceiveValue(resultCode == RESULT_OK && data != null && data.getData() != null
-                    ? new Uri[]{data.getData()} : null);
+            Uri[] files = null;
+            if (resultCode == RESULT_OK && data != null) {
+                android.content.ClipData items = data.getClipData();
+                if (items != null) {
+                    files = new Uri[items.getItemCount()];
+                    for (int i = 0; i < files.length; i++) files[i] = items.getItemAt(i).getUri();
+                } else if (data.getData() != null) {
+                    files = new Uri[]{data.getData()};
+                }
+            }
+            pendingFileChooser.onReceiveValue(files);
             pendingFileChooser = null;
         }
     }
@@ -839,8 +864,25 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        handleBack();
+    }
+
+    private void handleBack() {
+        if (backPending || isFinishing() || isDestroyed()) return;
+        if (webView == null || webView.getUrl() == null || !isLocalOrigin(Uri.parse(webView.getUrl()))) {
+            finishBack();
+            return;
+        }
+        backPending = true;
+        webView.evaluateJavascript("window.reticomAndroidBack?.() === true", result -> {
+            backPending = false;
+            if (!"true".equals(result) && !isFinishing() && !isDestroyed() && locationForeground) finishBack();
+        });
+    }
+
+    private void finishBack() {
         if (webView != null && webView.canGoBack()) webView.goBack();
-        else super.onBackPressed();
+        else moveTaskToBack(true);
     }
 
     private final class AndroidBridge {

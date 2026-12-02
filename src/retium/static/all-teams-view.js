@@ -1,5 +1,8 @@
+import {addThreeDControl} from "./three-d.js?v=20261202-14";
+import {markerTrailLayer} from "./marker-trail.js";
+import {addMarkerImages, markerSymbolLayout} from "./marker-symbols.js";
 import {onLandmarkResolved} from "./report-landmarks.js?v=20260908-2";
-import {allTeamsModel, overviewBounds} from "./all-teams-model.js?v=20261127-1";
+import {allTeamsModel, overviewBounds} from "./all-teams-model.js?v=20261202-8";
 import {positionUpdateLabel} from "./location-filter.js?v=20261130-1";
 import {addDrawingDecorationLayers} from "./map-drawings.js?v=20260905-2";
 import {teamPageUrl} from "./command-teams.js";
@@ -11,7 +14,7 @@ const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&": 
 const stamp = (seconds) => seconds ? new Date(seconds * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit"}) : "No reports yet";
 const urlFor = (id) => teamPageUrl(id, location.href);
 
-export async function startAllTeamsView({mapStyle, initialStyle = "hiking", setStyle, onMapReady}) {
+export async function startAllTeamsView({mapStyle, initialStyle = "hiking", setStyle, onMapReady, locate, places}) {
   let map, popup, popupId, model, snapshot = {teams: []}, loading = false, framed = false, disconnected = false;
   let styleMode = initialStyle, teamSignature = "", feedSignature = "";
   window.addEventListener("reticom-map-style", event => {
@@ -35,29 +38,31 @@ export async function startAllTeamsView({mapStyle, initialStyle = "hiking", setS
 
   function addLayers() {
     if (map.getSource("all-teams")) return;
+    addMarkerImages(map);
     map.addSource("all-teams", {type: "geojson", data: {type: "FeatureCollection", features: []}});
     const color = ["coalesce", ["get", "color"], "#899a78"];
     const opacity = ["case", ["==", ["get", "stale"], true], .55, .9];
     addDrawingDecorationLayers(map, "all-teams", "all-team-drawings");
     map.addLayer({id: "all-team-areas", type: "fill", source: "all-teams", filter: ["all", ["!=", ["get", "kind"], "drawing"], ["==", ["geometry-type"], "Polygon"]], paint: {"fill-color": color, "fill-opacity": .16}});
-    map.addLayer({id: "all-team-lines", type: "line", source: "all-teams", filter: ["!=", ["geometry-type"], "Point"], layout: {"line-cap": "round", "line-join": "round"}, paint: {"line-color": color, "line-width": 2.5, "line-opacity": opacity}});
+    map.addLayer(markerTrailLayer("all-team-marker-trails", "all-teams"));
+    map.addLayer({id: "all-team-lines", type: "line", source: "all-teams", filter: ["all", ["!=", ["geometry-type"], "Point"], ["!=", ["get", "kind"], "marker-trail"]], layout: {"line-cap": "round", "line-join": "round"}, paint: {"line-color": color, "line-width": 2.5, "line-opacity": opacity}});
     const pointFilter = ["all", ["==", ["geometry-type"], "Point"], ["!=", ["get", "drawingLabel"], true]];
     map.addLayer({id: "all-team-points", type: "circle", source: "all-teams", filter: pointFilter, paint: {
-      "circle-radius": ["case", ["==", ["get", "kind"], "operator"], 7, 13],
+      "circle-radius": ["case", ["has", "markerImage"], 18, ["==", ["get", "kind"], "operator"], 7, 13],
       "circle-color": ["case", ["==", ["get", "kind"], "operator"], color, "#121711"],
-      "circle-opacity": opacity, "circle-stroke-width": 2,
+      "circle-opacity": ["case", ["has", "markerImage"], 0, opacity], "circle-stroke-width": ["case", ["==", ["get", "reportUrgent"], true], 4, 2],
       "circle-stroke-color": ["get", "teamColor"], "circle-stroke-opacity": opacity,
     }});
     map.addLayer({id: "all-team-symbols", type: "symbol", source: "all-teams", filter: pointFilter, layout: {
-      "text-field": ["coalesce", ["get", "symbol"], ""], "text-size": 9, "text-font": ["Noto Sans Regular"], "text-allow-overlap": true,
-    }, paint: {"text-color": color, "text-opacity": opacity}});
+      ...markerSymbolLayout, "text-size": 9, "text-font": ["Noto Sans Regular"], "text-allow-overlap": true,
+    }, paint: {"text-color": color, "text-opacity": opacity, "icon-opacity": opacity}});
     map.addLayer({id: "all-team-labels", type: "symbol", source: "all-teams", filter: pointFilter, layout: {
       "text-field": ["get", "caption"], "text-size": 11, "text-font": ["Noto Sans Regular"], "text-offset": [0, 1.6], "text-anchor": "top", "text-max-width": 20,
     }, paint: {"text-color": ["get", "teamColor"], "text-halo-color": "#080c08", "text-halo-width": 1.5, "text-opacity": opacity}});
   }
 
   function fit(features = model?.features.features || []) {
-    const bounds = overviewBounds(features);
+    const bounds = overviewBounds(features.filter(feature => feature.properties.kind !== "marker-trail"));
     if (bounds && map) { framed = true; map.fitBounds(bounds, {padding: 64, maxZoom: 15, duration: 0}); }
   }
 
@@ -176,6 +181,7 @@ export async function startAllTeamsView({mapStyle, initialStyle = "hiking", setS
       transformRequest: (url) => ({url: mapUrl(url)}),
     });
     map.addControl(new NavigationControl(), "bottom-right");
+    addThreeDControl(map, "bottom-right", {pointSource: "all-teams", pathSources: ["all-teams"], locate, places});
     map.on("style.load", () => { addLayers(); render(); });
     onMapReady?.(map, Popup);
     map.on("movestart", (event) => { if (event.originalEvent || event.mapSearch) framed = true; });

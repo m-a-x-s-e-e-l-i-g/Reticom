@@ -121,6 +121,7 @@ const TRANSIT_ICONS = {
   ferry: "M4 14L12 11 20 14 17 18H7Z M7 12V7H17V12 M11 7V4H14 M4 21Q6 18 8 21Q10 18 12 21Q14 18 16 21Q18 18 20 21",
   bicycle: "M8 16A3 3 0 1 1 2 16A3 3 0 1 1 8 16 M22 16A3 3 0 1 1 16 16A3 3 0 1 1 22 16 M5 16L9 9 12 16H5 M12 16L17 9 M15 5H18L19 16 M7 8H11",
   scooter: "M8 17A2 2 0 1 1 4 17A2 2 0 1 1 8 17 M21 17A2 2 0 1 1 17 17A2 2 0 1 1 21 17 M8 17H14L17 6H13 M17 6H20",
+  taxi: "M5 11L7 6H17L19 11 M5 11H19Q21 11 21 14V18H3V14Q3 11 5 11Z M6 18V20 M18 18V20 M6 14H8 M16 14H18 M10 3H14",
   vehicle: "M8 7H12V17H16 M8 7A2 2 0 1 1 4 7A2 2 0 1 1 8 7 M20 17A2 2 0 1 1 16 17A2 2 0 1 1 20 17",
 };
 
@@ -136,8 +137,9 @@ export function installTransitIcons(map) {
       ctx.scale(2, 2); ctx.lineJoin = "round"; ctx.lineCap = "round";
       // Draw the badge and glyph together so style rendering cannot show a bare badge.
       ctx.beginPath(); ctx.arc(12, 12, 10.75, 0, 2 * Math.PI);
-      ctx.fillStyle = estimated ? "#17383a" : "#75ddd0"; ctx.fill();
-      ctx.strokeStyle = selected ? "#e4faff" : "#75ddd0"; ctx.lineWidth = selected ? 2 : 1.3; ctx.stroke();
+      const color = mode === "taxi" ? "#f4cb70" : "#75ddd0";
+      ctx.fillStyle = estimated ? "#17383a" : color; ctx.fill();
+      ctx.strokeStyle = selected ? "#e4faff" : color; ctx.lineWidth = selected ? 2 : 1.3; ctx.stroke();
       ctx.translate(2, 2); ctx.scale(5 / 6, 5 / 6);
       ctx.strokeStyle = estimated ? "#b6fff2" : "#102a2d"; ctx.lineWidth = 1.8; ctx.stroke(shape);
       map.addImage(id, ctx.getImageData(0, 0, 48, 48), {pixelRatio: 2});

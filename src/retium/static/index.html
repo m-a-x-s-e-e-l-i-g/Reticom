@@ -7,8 +7,8 @@
   <title>Reticom</title>
   <link rel="icon" href="/favicon.ico?v=20260908-1" sizes="any">
   <link rel="stylesheet" href="/vendor/maplibre-gl/maplibre-gl.css?v=6.6.0">
-  <link rel="stylesheet" href="/styles.css?v=20261130-10">
-  <link rel="stylesheet" href="/intel-packs.css?v=20261130-2">
+  <link rel="stylesheet" href="/styles.css?v=20261202-15">
+  <link rel="stylesheet" href="/intel-packs.css?v=20261202-13">
   <link rel="stylesheet" href="/command-workspace.css?v=20261130-2">
 </head>
 <body>
@@ -218,6 +218,13 @@
         </section>
       </div>
     </details>
+    <details name="user-settings" class="advanced-network-settings">
+      <summary><strong>Voice messages</strong></summary>
+      <div class="advanced-network-body">
+        <label class="module-choice"><input id="voiceFocusToggle" type="checkbox" aria-describedby="voiceFocusStatus" checked><span><b>Voice Focus</b></span></label>
+        <small id="voiceFocusStatus" role="status">Reduce background noise in outgoing voice messages on this device.</small>
+      </div>
+    </details>
     <details name="user-settings" id="ttsVoiceSettings" class="advanced-network-settings hidden"><summary><strong>Voice announcements</strong></summary><div class="advanced-network-body">
       <label id="ttsVoiceLabel" for="ttsVoiceSelect">TTS VOICE</label>
       <div class="tts-voice-control">
@@ -373,11 +380,9 @@
         <div class="map-edit-hint">RIGHT-CLICK / HOLD TO EDIT</div>
         <div id="commandLatestMessages" class="latest-messages command-latest-messages hidden" aria-live="polite"></div>
         <div id="commandMapRadialMenu" class="map-radial hidden" role="menu" aria-label="Command map quick actions">
-          <button type="button" class="radial-action radial-warning" data-quick-marker="casualty" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6Z"/></svg><span>CASUALTY</span></button>
           <button type="button" class="radial-action radial-waypoint" data-quick-marker="waypoint" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 9-9 9-9-9 9-9Z"/><circle cx="12" cy="12" r="2"/></svg><span>WAYPOINT</span></button>
           <button type="button" class="radial-action radial-observation" data-quick-marker="note" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5Z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span>NOTE</span></button>
           <button type="button" class="radial-action radial-tactical" data-map-marker-palette role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 4 4-4 4-4-4 4-4ZM5 13l4 4-4 4-4-4 4-4Zm14 0 4 4-4 4-4-4 4-4Z"/></svg><span>REPORT</span></button>
-          <button type="button" class="radial-action radial-obstacle" data-quick-marker="road-blocked" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m6.5 6.5 11 11"/></svg><span>BLOCKED</span></button>
           <button type="button" class="radial-action radial-draw" data-map-radial-page="draw" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4.5-1L19.3 8.2l-3.5-3.5L5 15.5 4 20Z"/><path d="m13.8 6.8 3.5 3.5"/></svg><span>DRAW</span></button>
           <button type="button" class="radial-action radial-location" data-map-location-info role="menuitem" aria-label="Location info"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg><span>LOCATION</span></button>
           <button type="button" class="radial-action radial-tool radial-slot-1 hidden" data-map-text role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M12 5v14M8 19h8"/></svg><span>TEXT</span></button>
@@ -386,20 +391,7 @@
           <button type="button" class="radial-action radial-tool radial-slot-4 hidden" data-map-draw="area" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 7 12-3 4 13-14 3Z"/><path d="m8 8 8 8m-4-9 5 5M7 12l5 5"/></svg><span>AREA</span></button>
           <button type="button" class="radial-close" data-close-map-radial aria-label="Close map actions"><span aria-hidden="true">×</span><small>CLOSE</small></button>
         </div>
-        <div id="commandMapContextMenu" class="map-context-menu hidden" role="menu" aria-label="Command map actions">
-          <button type="button" data-map-location-info role="menuitem"><span class="context-menu-icon" aria-hidden="true">⌖</span><span>Location info</span></button>
-          <button type="button" data-command-position role="menuitem"><span class="context-menu-icon">◉</span><span>Set Command position here</span></button>
-          <button type="button" data-quick-marker="casualty" role="menuitem"><span class="context-menu-icon">+</span><span>Report casualty</span></button>
-          <button type="button" data-quick-marker="waypoint" role="menuitem"><span class="context-menu-icon">◇</span><span>Add waypoint</span></button>
-          <button type="button" data-quick-marker="note" role="menuitem"><span class="context-menu-icon">▤</span><span>Add note</span></button>
-          <button type="button" data-quick-marker="road-blocked" role="menuitem"><span class="context-menu-icon">×</span><span>Report blocked road</span></button>
-          <button type="button" data-map-marker-palette role="menuitem"><span class="context-menu-icon">◆</span><span>REPORT…</span></button>
-          <div class="context-menu-separator" role="separator"></div>
-          <button type="button" data-map-text role="menuitem"><span class="context-menu-icon">T</span><span>Add text</span></button>
-          <button type="button" data-map-draw="arrow" role="menuitem"><span class="context-menu-icon">↗</span><span>Draw arrow</span></button>
-          <button type="button" data-map-draw="trace" role="menuitem"><span class="context-menu-icon">∿</span><span>Draw trace</span></button>
-          <button type="button" data-map-draw="area" role="menuitem"><span class="context-menu-icon">▱</span><span>Draw area</span></button>
-        </div>
+        <div id="commandMapContextMenu" class="map-context-menu hidden" role="menu" aria-label="Command map actions"></div>
         <div id="commandMapMarkerPalette" class="map-marker-palette hidden" role="menu" aria-label="Command report types">
           <header><div><span>REPORT</span><small>WHAT HAPPENED?</small></div><button type="button" data-close-map-radial aria-label="Close report types">×</button></header>
           <div class="map-marker-palette-body"></div>
@@ -506,11 +498,9 @@
       </div>
       <div id="latestMessages" class="latest-messages hidden" aria-live="polite"></div>
       <div id="mapRadialMenu" class="map-radial hidden" role="menu" aria-label="Map quick actions">
-        <button type="button" class="radial-action radial-warning" data-quick-marker="casualty" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6Z"/></svg><span>CASUALTY</span></button>
         <button type="button" class="radial-action radial-waypoint" data-quick-marker="waypoint" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 9-9 9-9-9 9-9Z"/><circle cx="12" cy="12" r="2"/></svg><span>WAYPOINT</span></button>
         <button type="button" class="radial-action radial-observation" data-quick-marker="note" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5Z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span>NOTE</span></button>
         <button type="button" class="radial-action radial-tactical" data-map-marker-palette role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 4 4-4 4-4-4 4-4ZM5 13l4 4-4 4-4-4 4-4Zm14 0 4 4-4 4-4-4 4-4Z"/></svg><span>REPORT</span></button>
-        <button type="button" class="radial-action radial-obstacle" data-quick-marker="road-blocked" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m6.5 6.5 11 11"/></svg><span>BLOCKED</span></button>
         <button type="button" class="radial-action radial-draw" data-map-radial-page="draw" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4.5-1L19.3 8.2l-3.5-3.5L5 15.5 4 20Z"/><path d="m13.8 6.8 3.5 3.5"/></svg><span>DRAW</span></button>
         <button type="button" class="radial-action radial-location" data-map-location-info role="menuitem" aria-label="Location info"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg><span>LOCATION</span></button>
         <button type="button" class="radial-action radial-tool radial-slot-1 hidden" data-map-text role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M12 5v14M8 19h8"/></svg><span>TEXT</span></button>
@@ -519,19 +509,7 @@
         <button type="button" class="radial-action radial-tool radial-slot-4 hidden" data-map-draw="area" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 7 12-3 4 13-14 3Z"/><path d="m8 8 8 8m-4-9 5 5M7 12l5 5"/></svg><span>AREA</span></button>
         <button type="button" id="closeMapRadial" class="radial-close" data-close-map-radial aria-label="Close map actions"><span aria-hidden="true">×</span><small>CLOSE</small></button>
       </div>
-      <div id="mapContextMenu" class="map-context-menu hidden" role="menu" aria-label="Map actions">
-        <button type="button" data-map-location-info role="menuitem"><span class="context-menu-icon" aria-hidden="true">⌖</span><span>Location info</span></button>
-        <button type="button" data-quick-marker="casualty" role="menuitem"><span class="context-menu-icon">+</span><span>Report casualty</span></button>
-        <button type="button" data-quick-marker="waypoint" role="menuitem"><span class="context-menu-icon">◇</span><span>Add waypoint</span></button>
-        <button type="button" data-quick-marker="note" role="menuitem"><span class="context-menu-icon">▤</span><span>Add note</span></button>
-        <button type="button" data-quick-marker="road-blocked" role="menuitem"><span class="context-menu-icon">×</span><span>Report blocked road</span></button>
-        <button type="button" data-map-marker-palette role="menuitem"><span class="context-menu-icon">◆</span><span>REPORT…</span></button>
-        <div class="context-menu-separator" role="separator"></div>
-        <button type="button" data-map-text role="menuitem"><span class="context-menu-icon">T</span><span>Add text</span></button>
-        <button type="button" data-map-draw="arrow" role="menuitem"><span class="context-menu-icon">↗</span><span>Draw arrow</span></button>
-        <button type="button" data-map-draw="trace" role="menuitem"><span class="context-menu-icon">∿</span><span>Draw trace</span></button>
-        <button type="button" data-map-draw="area" role="menuitem"><span class="context-menu-icon">▱</span><span>Draw area</span></button>
-      </div>
+      <div id="mapContextMenu" class="map-context-menu hidden" role="menu" aria-label="Map actions"></div>
       <div id="mapMarkerPalette" class="map-marker-palette hidden" role="menu" aria-label="Report types">
         <header><div><span>REPORT</span><small>WHAT HAPPENED?</small></div><button type="button" data-close-map-radial aria-label="Close report types">×</button></header>
         <div class="map-marker-palette-body"></div>
@@ -622,6 +600,32 @@
   </nav>
 
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="/app.js?v=20261130-20"></script>
+  <template id="mapContextMenuActions">
+    <div data-context-panel="primary" role="presentation">
+      <div role="group" aria-label="Location">
+        <button type="button" data-map-location-info role="menuitem"><span class="context-menu-icon" aria-hidden="true">⌖</span><span>Location info</span></button>
+        <button type="button" data-command-position role="menuitem"><span class="context-menu-icon" aria-hidden="true">◉</span><span>Set Command position</span></button>
+      </div>
+      <div class="context-menu-separator" role="separator"></div>
+      <div role="group" aria-label="Add to map">
+        <button type="button" data-quick-marker="waypoint" role="menuitem"><span class="context-menu-icon" aria-hidden="true">◇</span><span>Add waypoint</span></button>
+        <button type="button" data-quick-marker="note" role="menuitem"><span class="context-menu-icon" aria-hidden="true">▤</span><span>Add note</span></button>
+      </div>
+      <div class="context-menu-separator" role="separator"></div>
+      <div role="group" aria-label="Map tools">
+        <button type="button" data-map-marker-palette role="menuitem"><span class="context-menu-icon" aria-hidden="true">◆</span><span>Report…</span></button>
+        <button type="button" data-context-page="draw" role="menuitem"><span class="context-menu-icon" aria-hidden="true">✎</span><span>Draw</span><span class="context-menu-next" aria-hidden="true">›</span></button>
+      </div>
+    </div>
+    <div data-context-panel="draw" role="group" aria-label="Drawing tools" hidden>
+      <button type="button" data-context-page="primary" role="menuitem"><span class="context-menu-icon" aria-hidden="true">‹</span><span>Back to map actions</span></button>
+      <div class="context-menu-separator" role="separator"></div>
+      <button type="button" data-map-draw="trace" role="menuitem"><span class="context-menu-icon" aria-hidden="true">∿</span><span>Draw trace</span></button>
+      <button type="button" data-map-draw="arrow" role="menuitem"><span class="context-menu-icon" aria-hidden="true">↗</span><span>Draw arrow</span></button>
+      <button type="button" data-map-draw="area" role="menuitem"><span class="context-menu-icon" aria-hidden="true">▱</span><span>Draw area</span></button>
+      <button type="button" data-map-text role="menuitem"><span class="context-menu-icon" aria-hidden="true">T</span><span>Add map text</span></button>
+    </div>
+  </template>
+  <script type="module" src="/app.js?v=20261202-21"></script>
 </body>
 </html>

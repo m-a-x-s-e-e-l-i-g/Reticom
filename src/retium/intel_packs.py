@@ -31,6 +31,7 @@ from .traffic_history import valid_identity
 from .road_disruptions import ROAD_PACK, RoadDisruptions, validate_road_filters
 from .transit import PublicTransit, TRANSIT_PACK
 from .gbfs import GBFS_IDS, GBFS_PACKS, SharedMobility
+from .taxis import TAXI_ID, TAXI_PACK, AvailableTaxis
 
 
 ELEVATION_PACK = {
@@ -57,13 +58,14 @@ NIGHTLIGHTS_PACK = {
     "attribution": "NASA Black Marble / VIIRS", "attribution_url": "https://ladsweb.modaps.eosdis.nasa.gov/missions-and-measurements/science-domain/nighttime-lights", "min_zoom": 1,
     "ttl_seconds": 2592000, "credential_fields": [], "client_raster": True,
 }
-CATALOGUE = {p["id"]: p for p in [*PACKS, ROAD_PACK, TRANSIT_PACK, *GBFS_PACKS, ELEVATION_PACK, AHN_PACK, BATHYMETRY_PACK, NIGHTLIGHTS_PACK, *TRAFFIC_PACKS]}
+CATALOGUE = {p["id"]: p for p in [*PACKS, ROAD_PACK, TRANSIT_PACK, TAXI_PACK, *GBFS_PACKS, ELEVATION_PACK, AHN_PACK, BATHYMETRY_PACK, NIGHTLIGHTS_PACK, *TRAFFIC_PACKS]}
 GDACS_TYPES = tuple(item["id"] for item in CATALOGUE["gdacs"]["disaster_types"])
 DEFAULT_GDACS_TYPES = tuple(code for code in GDACS_TYPES if code != "DR")
 DEFAULT_ENABLED = ["gdacs", "military"]  # Trails now come from always-on basemap tiles.
 AHN_MODES = ("dtm", "dsm")
 GDACS_CACHE_VERSION = 2  # Earlier caches contain point locations, not event outlines.
-SECRET_FIELDS = {"firms_key", "aisstream_key", "aishub_key", "bravoecho_key"}
+GOOGLE_TILES_KEY = "google_3d_tiles_key"
+SECRET_FIELDS = {"firms_key", "aisstream_key", "aishub_key", "bravoecho_key", GOOGLE_TILES_KEY}
 OSM_PACKS = {"trails", "military"}
 OSM_COOLDOWN = "Public OSM service cooldown. Retry after 30 seconds."
 OSM_DAILY_LIMITS = {"trails": {"requests": 500, "bytes": 200_000_000}, "military": {"requests": 500, "bytes": 100_000_000}}
@@ -189,6 +191,12 @@ class IntelPackStore:
     def _configured(self, pack):
         return all(self.credentials.get(key) for key in pack.get("credential_fields", []))
 
+    def google_tiles_key(self, *, shared=False):
+        with self.lock:
+            if shared and not self.share_provider_access:
+                return ""
+            return self.credentials.get(GOOGLE_TILES_KEY, "")
+
     def catalogue(self):
         with self.lock:
             return {
@@ -211,6 +219,8 @@ class IntelPackStore:
                 raise ValueError("Unknown provider credential")
             if any(not isinstance(value, str) or len(value) > 8192 or any(ord(char) < 32 for char in value) for value in supplied.values()):
                 raise ValueError("Enter a valid provider key or token")
+            if len(supplied.get(GOOGLE_TILES_KEY, "")) > 256:
+                raise ValueError("Enter a Google Map Tiles API key")
             firms_days = body.get("firms_days", self.firms_days)
             if type(firms_days) is not int or firms_days not in (1, 3, 7):
                 raise ValueError("Choose 24 hours, 3 days or 7 days for NASA FIRMS")
@@ -474,7 +484,7 @@ class IntelPackStore:
                 "note": f"Worldwide offline snapshot · Overture {release}" + (" · Zoom in for more features" if truncated else "")}
 
     def load(self, pack_id, bbox, zoom):
-        if pack_id not in CATALOGUE or CATALOGUE[pack_id].get("client_raster") or pack_id in TRAFFIC_IDS or pack_id in GBFS_IDS:
+        if pack_id not in CATALOGUE or CATALOGUE[pack_id].get("client_raster") or pack_id in TRAFFIC_IDS or pack_id in GBFS_IDS or pack_id == TAXI_ID:
             raise ValueError("Choose a public feature pack")
         bbox = validate_bounds(bbox)
         if not math.isfinite(zoom) or not 0 <= zoom <= 24:
@@ -639,6 +649,7 @@ def intel_router(data_dir: Path, *, store=None, elevation=None, traffic=None, in
     roads = RoadDisruptions(store)
     transit = PublicTransit()
     shared_mobility = SharedMobility()
+    taxis = AvailableTaxis()
     router.traffic = traffic
     router.store = store
 
@@ -674,6 +685,27 @@ def intel_router(data_dir: Path, *, store=None, elevation=None, traffic=None, in
     async def catalogue(request: Request):
         return JSONResponse(catalogue_for(request), headers={"Cache-Control": "no-store"})
 
+    @router.post("/google-3d/access")
+    async def google_access(request: Request, check: bool = False):
+        if request.url.hostname not in {"127.0.0.1", "localhost", "::1"} or not local_request or not local_request(request):
+            raise HTTPException(403, "Open Google 3D from this Reticom app")
+        key = store.google_tiles_key()
+        if not key and intel_host and (host := intel_host(request)):
+            try:
+                reply = await asyncio.to_thread(request_host_intel, host, "google-3d", {})
+                key = reply.get(GOOGLE_TILES_KEY, "")
+                if not isinstance(key, str) or len(key) > 256:
+                    raise ValueError("Invalid Map Tiles API key")
+            except PermissionError:
+                raise HTTPException(403, "Google 3D access requires approval from the team host")
+            except (TimeoutError, OSError, ValueError):
+                raise HTTPException(503, "The team host could not provide Google 3D access")
+        if check:
+            return JSONResponse({"configured": bool(key)}, headers={"Cache-Control": "no-store"})
+        if not key:
+            raise HTTPException(409, "Add a Google Map Tiles API key in Data source settings or ask your team host to share one.")
+        return JSONResponse({"key": key}, headers={"Cache-Control": "no-store"})
+
     @router.patch("/settings")
     async def settings(request: Request):
         origin = request.headers.get("origin")
@@ -689,7 +721,7 @@ def intel_router(data_dir: Path, *, store=None, elevation=None, traffic=None, in
             credentials = body.get("credentials") if isinstance(body, dict) else None
             if isinstance(body, dict) and "share_provider_access" in body and not manages_sharing(request):
                 raise HTTPException(403, "Change provider sharing on the host device")
-            if (isinstance(credentials, dict) and credentials.keys() & SHARED_INTEL_KEYS.values()
+            if (isinstance(credentials, dict) and credentials.keys() & {*SHARED_INTEL_KEYS.values(), GOOGLE_TILES_KEY}
                     or isinstance(body, dict) and "personal_flight_fallback" in body):
                 if local_request and not local_request(request):
                     raise HTTPException(403, "Change provider access from this Reticom app")
@@ -858,7 +890,7 @@ def intel_router(data_dir: Path, *, store=None, elevation=None, traffic=None, in
     async def features(request: Request, pack_id: str, west: float, south: float, east: float, north: float, zoom: float, driving: bool = False):
         try:
             bounds = (west, south, east, north)
-            if pack_id == "transit" or pack_id in GBFS_IDS:
+            if pack_id in {"transit", TAXI_ID} or pack_id in GBFS_IDS:
                 bounds = validate_bounds(bounds)
                 if not math.isfinite(zoom) or not 0 <= zoom <= 24:
                     raise ValueError("Enter a valid map zoom")
@@ -866,6 +898,8 @@ def intel_router(data_dir: Path, *, store=None, elevation=None, traffic=None, in
                 if store.is_enabled(pack_id):
                     if pack_id in GBFS_IDS:
                         result = await shared_mobility.load(pack_id, bounds, zoom, result)
+                    elif pack_id == TAXI_ID:
+                        result = await taxis.load(bounds, zoom, result)
                     else:
                         result = await asyncio.to_thread(transit.load, bounds, zoom)
                 if result["status"] != "disabled" and not store.is_enabled(pack_id):

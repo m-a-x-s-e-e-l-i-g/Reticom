@@ -14,6 +14,7 @@ EVENT_TYPES = {
     "drawing.deleted",
     "position.updated",
     "marker.created",
+    "marker.moved",
     "marker.status",
     "marker.deleted",
     "message.deleted",
@@ -176,7 +177,7 @@ def validate_event(value: Any) -> dict[str, Any]:
             raise ProtocolError(f"message must be 1-{MAX_MESSAGE_LENGTH} characters")
         event["message"] = message
 
-    if event_type in {"position.updated", "marker.created"}:
+    if event_type in {"position.updated", "marker.created", "marker.moved"}:
         event["lat"] = round(_number(value.get("lat"), "lat", -90, 90), 6)
         event["lon"] = round(_number(value.get("lon"), "lon", -180, 180), 6)
 
@@ -285,7 +286,13 @@ def validate_event(value: Any) -> dict[str, Any]:
             if len(set(unwrapped)) < 3 or abs(area) < 1e-12:
                 raise ProtocolError("area must enclose space with at least three distinct points")
 
-    if event_type in {"marker.deleted", "marker.status"}:
+    if event_type == "marker.moved":
+        revision = value.get("move_revision")
+        if type(revision) is not int or not 1 <= revision <= 1_000_000_000:
+            raise ProtocolError("Invalid marker move revision")
+        event["move_revision"] = revision
+
+    if event_type in {"marker.deleted", "marker.status", "marker.moved"}:
         try:
             event["marker_id"] = str(uuid.UUID(str(value.get("marker_id"))))
         except (ValueError, TypeError, AttributeError) as exc:

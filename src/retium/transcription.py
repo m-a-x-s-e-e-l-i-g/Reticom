@@ -31,8 +31,13 @@ class LocalTranscriber:
     ):
         self.path = path
         self.path.mkdir(parents=True, exist_ok=True)
-        self.model_name = model_name or os.getenv("RETIUM_TRANSCRIPTION_MODEL", "base")
-        self.language = language or os.getenv("RETIUM_TRANSCRIPTION_LANGUAGE", "en")
+        self._android = os.environ.get("RETICOM_ANDROID") == "1"
+        if self._android and model_factory is None:
+            from .android_transcription import ANDROID_WHISPER_MODEL
+            self.model_name = ANDROID_WHISPER_MODEL
+        else:
+            self.model_name = model_name or os.getenv("RETIUM_TRANSCRIPTION_MODEL", "base")
+        self.language = language or os.getenv("RETIUM_TRANSCRIPTION_LANGUAGE", "auto" if self._android else "en")
         self._model_factory = model_factory
         self._model: Any = None
         self._model_lock = threading.Lock()
@@ -88,7 +93,7 @@ class LocalTranscriber:
                 try:
                     factory = self._model_factory
                     if factory is None:
-                        if os.environ.get("RETICOM_ANDROID") == "1":
+                        if self._android:
                             from .android_transcription import AndroidWhisperModel
                             factory = AndroidWhisperModel
                         else:

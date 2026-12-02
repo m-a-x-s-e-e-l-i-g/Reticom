@@ -8,6 +8,45 @@ from pathlib import Path
 from typing import Any
 
 
+# Manually placed navigation, incident and site annotations.
+MOVABLE_POINTS = {
+    "waypoint", "note", "other", "text", "warning", "observation", "obstacle",
+    "casualty", "medevac", "medical-point", "evac-point", "assembly-point",
+    "rally-point", "checkpoint", "landing-zone", "search-area", "fire-smoke",
+    "flooding", "electrical-hazard", "road-blocked", "bridge-damaged",
+    "vehicle-disabled", "radio-dead-zone", "water-point", "base-camp",
+}
+
+
+def move_version(view):
+    return view.get("revision", 0), view.get("updated_at", 0), view.get("update_id", "")
+
+
+def apply_marker_position(marker, view):
+    current = marker.get("position_view", {})
+    if not view or move_version(view) < move_version(current):
+        return
+    if move_version(view) == move_version(current) and len(view.get("trail", [])) < len(current.get("trail", [])):
+        return
+    marker.update(position_view=view, lat=view["lat"], lon=view["lon"])
+
+
+def apply_marker_move(marker, move):
+    current = marker.get("position_view", {})
+    view = {"revision": move["move_revision"], "updated_at": move["created_at"],
+            "update_id": move["id"], "lat": move["lat"], "lon": move["lon"]}
+    if move_version(view) <= move_version(current):
+        return
+    trail = list(current.get("trail", []))
+    old = [marker["lon"], marker["lat"]]
+    if view["revision"] > current.get("revision", 0) and old != [move["lon"], move["lat"]]:
+        if not trail or trail[-1] != old:
+            trail.append(old)
+    # Bound the history attached to a single Reticulum mission record.
+    view["trail"] = trail[-64:]
+    apply_marker_position(marker, view)
+
+
 class EventStore:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -170,6 +209,15 @@ class EventStore:
         event["sender_hash"] = row["sender_hash"]
         return event
 
+    def movable_marker(self, marker_id):
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM events WHERE event_id=? OR "
+                "(event_type IN ('marker.moved','marker.deleted') AND json_extract(payload_json,'$.marker_id')=?)",
+                (marker_id, marker_id),
+            ).fetchall()
+        return next((e for e in self._visible(rows) if e.get("movable")), None)
+
     def map_event_owned_by(
         self, event_id: str, event_type: str, sender_hash: str
     ) -> bool:
@@ -179,7 +227,7 @@ class EventStore:
     def automatic_report_source(self, event_id: str) -> dict[str, Any] | None:
         return self.map_event(event_id, "chat.message") or self.map_event(event_id, "ptt.broadcast")
 
-    def cache_report_view(self, event_id: str, view: dict[str, Any]) -> None:
+    def cache_report_view(self, event_id: str, view: dict[str, Any], key="report_view") -> None:
         """Cache a projection received over the authenticated team feed.
 
         Never replace the original signed fields; report_view is UI metadata.
@@ -190,11 +238,12 @@ class EventStore:
             ).fetchone()
             if row:
                 payload = json.loads(row[0])
-                current = payload.get("report_view", {})
-                def version(item):
-                    return item.get("revision", 0), item.get("updated_at", 0), item.get("update_id", "")
-                if current != view and version(view) >= version(current):
-                    payload["report_view"] = view
+                current = payload.get(key, {})
+                if current != view and move_version(view) >= move_version(current):
+                    if key == "position_view":
+                        apply_marker_position(payload, view)
+                    else:
+                        payload[key] = view
                     self._connection.execute("UPDATE events SET payload_json=? WHERE event_id=?",
                                              (json.dumps(payload), event_id))
 
@@ -296,9 +345,20 @@ class EventStore:
             )
         }
         deleted_map: set[str] = set()
+        marker_moves = {}
         report_updates: dict[str, dict[str, Any]] = {}
         # Deterministic across replicas, independent of arrival order.
         for item in sorted(items, key=lambda event: (event.get("report_revision", 1), event["created_at"], event["id"])):
+            if item["type"] == "marker.moved":
+                marker_id = item["marker_id"]
+                if (map_owners.get(marker_id) == item["network"]["sender_hash"]
+                        or item["network"]["interface"] in moderation_interfaces):
+                    revisions = marker_moves.setdefault(marker_id, {})
+                    revision = item["move_revision"]
+                    previous = revisions.get(revision)
+                    if previous is None or (item["created_at"], item["id"]) > (previous["created_at"], previous["id"]):
+                        revisions[revision] = item
+                continue
             if item["type"] != "marker.status":
                 continue
             if (map_owners.get(item["marker_id"]) == item["network"]["sender_hash"]
@@ -311,6 +371,11 @@ class EventStore:
                 }
         for item in items:
             if item["type"] == "marker.created":
+                item["movable"] = item.get("marker_type") in MOVABLE_POINTS and not item.get("source_report_id")
+                if item["movable"]:
+                    revisions = marker_moves.get(item["id"], {})
+                    for revision in sorted(revisions):
+                        apply_marker_move(item, revisions[revision])
                 current = item.get("report_view", {})
                 update = report_updates.get(item["id"])
                 if update and (update["revision"], update["updated_at"], update["update_id"]) >= (current.get("revision", 0), current.get("updated_at", 0), current.get("update_id", "")):
@@ -337,7 +402,7 @@ class EventStore:
             item
             for item in items
             if item["type"]
-            not in {"message.deleted", "marker.deleted", "drawing.deleted", "marker.status", "report.dismissed"}
+            not in {"message.deleted", "marker.deleted", "drawing.deleted", "marker.status", "marker.moved", "report.dismissed"}
             and item["id"] not in deleted
             and item["id"] not in deleted_map
             and not (item["type"] == "marker.created" and type(item.get("expires_at")) is int

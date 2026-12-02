@@ -1,17 +1,24 @@
+import {addThreeDControl, closeThreeD, SATELLITE_TILE_URL} from "./three-d.js?v=20261202-14";
+import {createFieldBack} from "./field-back.js?v=20261202-13";
+import {markerTrail, markerTrailLayer} from "./marker-trail.js";
+import {createMapFiles} from "./map-files.js";
+import {startPointMove, movingMapPoint, cancelPointMove} from "./move-point.js";
+import {addMarkerImages, markerSymbolCanvas, markerSymbolLayout, UNIT_MARKER_TYPES} from "./marker-symbols.js";
 import {connectivityState} from "./connectivity.js?v=20260905-1";
 import {isHardwarePttKeyboardEvent} from "./ptt-input.js?v=20260916-1";
+import {openPttCapture} from "./voice-focus.js?v=20261202-1";
 import {locateForTransmission} from "./comms-only.js?v=20261130-1";
 import {createCommandWorkspace} from "./command-workspace.js?v=20260908-2";
 let commandCanvas = null;
 import {calculateDeviceRoute, initOfflineRoutingSettings, ROUTING_MODE_KEY} from "./offline-routing.js?v=20261130-1";
 const offlineRoutingSettings = initOfflineRoutingSettings();
 import {hikingMapStyle, recenterOnFix, roadAndPathLayers, preferredMapStyle, nextMapStyle, satelliteWithTrails, MAP_STYLES, updateMapStyleControl, HIKING_RELIEF} from "./outdoor-map.js?v=20261125-2";
-import {createIntelPacks} from "./intel-packs.js?v=20261130-9";
+import {createIntelPacks} from "./intel-packs.js?v=20261202-17";
 import {createSharedNavigation, navigationSharePayload} from "./shared-navigation.js?v=20261126-1";
 import {HeadingTracker, HeadingOverlay, HeadingConnection} from "./live-heading.js?v=20261130-1";
-import {reportDraft, reportComposerHtml} from "./map-reports.js?v=20261127-1";
-import {reportProperties} from "./marker-catalog.js?v=20261127-1";
-import {drawingFeatures, validDrawingArea, addDrawingDecorationLayers, drawingReviewHtml} from "./map-drawings.js?v=20260905-2";
+import {reportDraft, reportComposerHtml} from "./map-reports.js?v=20261201-1";
+import {reportProperties} from "./marker-catalog.js?v=20261201-1";
+import {drawingFeatures, validDrawingArea, addDrawingDecorationLayers, drawingReviewHtml} from "./map-drawings.js?v=20261202-13";
 import {teamApiUrl, teamPageUrl} from "./command-teams.js?v=20260908-2";
 import {initContinuitySettings} from "./continuity-settings.js?v=20260905-1";
 import {initMembershipSettings, membershipRequestLabel} from "./membership-settings.js?v=20261125-1";
@@ -22,7 +29,7 @@ import {mapMessageReadStorageKey, mapOverlayMessages, parseReadMessageIds, shoul
 import {captureMapCamera, hasAddedMapMarker, mapMarkerIds, restoreMapCamera, shouldInitiallyFrameMap} from "./map-view.js?v=20260903-3";
 import {mapLocationInfo} from "./map-location-info.js?v=20261125-1";
 import {initMapSearch} from "./map-search.js?v=20261130-2";
-import {latestOperatorMapTarget, mapTargetCapabilities} from "./map-target.js?v=20260903-1";
+import {createOperatorMapFocus, latestOperatorMapTarget, mapClickTarget, mapTargetCapabilities} from "./map-target.js?v=20261202-1";
 import {compassCardinal, compassTargetIndicator, compassTicks, normalizeHeading} from "./compass-tape.js?v=20260903-2";
 import {bearingRayEndPixel, bearingRayFeature} from "./bearing-ray.js?v=20260903-1";
 import {
@@ -37,24 +44,25 @@ import {
   activeAutomaticReports,
   buildAutomaticReportFeatures,
   parseAutomaticReport,
-} from "./automatic-reports.js?v=20260908-3";
+} from "./automatic-reports.js?v=20261201-1";
 import {resolveReportLandmark, onLandmarkResolved} from "./report-landmarks.js?v=20260908-2";
 import {
   TACTICAL_MARKER_TYPES,
   tacticalMarker,
   tacticalMarkerGroups,
-} from "./marker-catalog.js?v=20261127-1";
+} from "./marker-catalog.js?v=20261201-1";
 
 const $ = (id) => document.getElementById(id);
 const apiUrl = (url) => teamApiUrl(url, location.href);
 const fetch = (url, options) => globalThis.fetch(apiUrl(url), options);
 const nativeComms = typeof window.RetiumAndroid?.setCommsOnly === "function" ? window.RetiumAndroid : null;
 let commsOnly = nativeComms?.isCommsOnly() === true;
-const intelPacks = createIntelPacks({paused: commsOnly, button: $("intelPacksToggle"), panel: $("intelPacksPanel"), sources: $("layerDataSources"), openSources() {
+const intelPacks = createIntelPacks({paused: commsOnly, button: $("intelPacksToggle"), panel: $("intelPacksPanel"), sources: $("layerDataSources"), navigateToTaxi, openSources() {
   if ($("userSettingsPanel").classList.contains("hidden")) $("userSettingsToggle").click();
   $("layerDataSources").open = true;
   $("layerDataSources").querySelector("summary").focus();
 }, fetchImpl: fetch, getMapStyle: () => mapStyleMode, setMapStyle: mode => toggleMapStyle(mode)});
+const mapFiles = createMapFiles($("intelPacksPanel"), fetch, apiUrl, commsOnly);
 let commandWorkspace = false;
 const commandDisplay = () => commandWorkspace || role === "gateway";
 const selectedCommandTeam = new URL(location.href).searchParams.get("team") || "default";
@@ -92,6 +100,7 @@ let mapMarkerClass = null;
 let mapPopupClass = null;
 const waypointMarkersByMap = new WeakMap();
 const mapFeaturePopups = new WeakMap();
+const operatorFocusByMap = new WeakMap();
 let fieldMapOnline = false;
 let fieldFeedOnline = false;
 let fieldTeamDestination = "";
@@ -138,7 +147,7 @@ let fieldBearingHasData = false;
 let fieldCompassMapTargets = [];
 let feedLoading = false;
 let pttRecorder = null;
-let pttStream = null;
+let pttCapture = null;
 let pttStarting = false;
 let pttFinishing = false;
 let pttChunks = [];
@@ -210,7 +219,6 @@ const MGRS_URL = "/vendor/geographiclib-mgrs/index.mjs?v=1.0.5";
 const OFFLINE_VECTOR_TILE_URL = `${location.origin}/api/map/tiles/{z}/{x}/{y}.pbf`;
 const OFFLINE_VECTOR_MAX_ZOOM = 14;
 const OFFLINE_GLYPH_URL = `${location.origin}/api/map/fonts/{fontstack}/{range}.pbf`;
-const SATELLITE_TILE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 const OPERATOR_GLYPHS = {
   dot: "●", diamond: "◆", triangle: "▲", square: "■", cross: "✚", hex: "⬢",
   star: "★", target: "◎", arrow: "➤", chevron: "⟫", bolt: "ϟ", beacon: "◉",
@@ -219,7 +227,6 @@ const OPERATOR_COLORS = {
   moss: "#82936f", amber: "#a48d61", rust: "#9a6552",
   steel: "#66818c", teal: "#5f887e", plum: "#806d84",
 };
-const UNIT_MARKER_TYPES = ["car", "tank", "helicopter", "airplane"];
 const SYMBOL_MARKER_TYPES = ["text", ...UNIT_MARKER_TYPES, ...TACTICAL_MARKER_TYPES];
 const ACTIVE_TRACK_MAX_AGE_SECONDS = 10 * 60;
 const TRACK_HISTORY_SECONDS = 30 * 60;
@@ -1750,75 +1757,6 @@ function drawingGeometry(event) {
     : {type: "LineString", coordinates: event.points};
 }
 
-function unitMarkerImage(type) {
-  const size = 72;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const context = canvas.getContext("2d");
-  context.scale(2, 2);
-  context.lineWidth = 1.8;
-  context.lineCap = "round";
-  context.lineJoin = "round";
-  context.strokeStyle = "#d1d0bf";
-  context.fillStyle = "#111711";
-  context.beginPath();
-  context.arc(18, 18, 16, 0, Math.PI * 2);
-  context.fill();
-  context.strokeStyle = "#a48d61";
-  context.stroke();
-  context.strokeStyle = "#d1d0bf";
-  context.fillStyle = "#d1d0bf";
-  if (type === "car") {
-    context.beginPath();
-    context.moveTo(6, 22); context.lineTo(8, 16); context.lineTo(13, 13); context.lineTo(24, 13); context.lineTo(29, 18); context.lineTo(30, 22); context.closePath();
-    context.stroke();
-    context.beginPath(); context.arc(11, 23, 2.2, 0, Math.PI * 2); context.arc(26, 23, 2.2, 0, Math.PI * 2); context.fill();
-  } else if (type === "tank") {
-    context.strokeRect(6, 19, 24, 8);
-    context.strokeRect(11, 14, 12, 5);
-    context.beginPath(); context.moveTo(23, 16); context.lineTo(31, 13); context.stroke();
-    context.beginPath(); context.moveTo(10, 23); context.lineTo(26, 23); context.stroke();
-  } else if (type === "helicopter") {
-    context.beginPath(); context.ellipse(15, 19, 7, 4.5, 0, 0, Math.PI * 2); context.stroke();
-    context.beginPath(); context.moveTo(22, 18); context.lineTo(30, 14); context.lineTo(31, 18); context.moveTo(8, 12); context.lineTo(24, 12); context.moveTo(16, 12); context.lineTo(16, 9); context.moveTo(10, 26); context.lineTo(23, 26); context.stroke();
-  } else {
-    context.beginPath();
-    context.moveTo(18, 5); context.lineTo(21, 15); context.lineTo(30, 20); context.lineTo(30, 23); context.lineTo(21, 21); context.lineTo(20, 29); context.lineTo(24, 32); context.lineTo(24, 34); context.lineTo(18, 32); context.lineTo(12, 34); context.lineTo(12, 32); context.lineTo(16, 29); context.lineTo(15, 21); context.lineTo(6, 23); context.lineTo(6, 20); context.lineTo(15, 15); context.closePath(); context.fill();
-  }
-  return context.getImageData(0, 0, size, size);
-}
-
-function hostileMarkerImage() {
-  const size = 72;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const context = canvas.getContext("2d");
-  context.scale(2, 2);
-  context.lineWidth = 2;
-  context.lineCap = "round";
-  context.lineJoin = "round";
-  context.fillStyle = "#160c0a";
-  context.strokeStyle = "#c85f4f";
-  context.beginPath();
-  context.moveTo(18, 2); context.lineTo(34, 18); context.lineTo(18, 34); context.lineTo(2, 18); context.closePath();
-  context.fill();
-  context.stroke();
-  context.beginPath();
-  context.moveTo(12, 12); context.lineTo(24, 24); context.moveTo(24, 12); context.lineTo(12, 24);
-  context.stroke();
-  return context.getImageData(0, 0, size, size);
-}
-
-function addUnitMarkerImages(map) {
-  UNIT_MARKER_TYPES.forEach((type) => {
-    const imageName = `reticom-${type}`;
-    if (!map.hasImage(imageName)) map.addImage(imageName, unitMarkerImage(type), {pixelRatio: 2});
-  });
-  if (!map.hasImage("reticom-enemy")) map.addImage("reticom-enemy", hostileMarkerImage(), {pixelRatio: 2});
-}
-
 function unitMarkerLayer(id, source) {
   return {
     id,
@@ -1858,7 +1796,9 @@ function tacticalMarkerPointLayer(id, source) {
     source,
     filter: ["in", ["get", "markerType"], ["literal", TACTICAL_MARKER_TYPES]],
     paint: {
-      "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 11, 15, 15],
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, ["case", ["has", "markerImage"], 18, 11], 15, ["case", ["has", "markerImage"], 18, 15]],
+      "circle-opacity": ["case", ["has", "markerImage"], 0, 1],
+      "circle-stroke-opacity": ["case", ["all", ["has", "markerImage"], ["!=", ["get", "reportUrgent"], true]], 0, 1],
       "circle-color": "#090c09",
       "circle-stroke-width": ["case", ["==", ["get", "reportUrgent"], true], 4, 2.5],
       "circle-stroke-color": ["coalesce", ["get", "markerColor"], "#a48d61"],
@@ -1873,7 +1813,7 @@ function tacticalMarkerLabelLayer(id, source) {
     source,
     filter: ["in", ["get", "markerType"], ["literal", TACTICAL_MARKER_TYPES]],
     layout: {
-      "text-field": ["get", "symbol"],
+      ...markerSymbolLayout,
       "text-size": 9,
       "text-font": ["Noto Sans Regular"],
       "text-allow-overlap": true,
@@ -2092,6 +2032,11 @@ function movementTracks(events) {
   });
   const now = Date.now() / 1000;
   const features = [];
+  for (const event of events) {
+    const geometry = markerTrail(event);
+    if (geometry) features.push({type: "Feature", geometry,
+      properties: {kind: "marker-trail", color: tacticalMarker(event.marker_type)?.color || "#d2c49a"}});
+  }
   byOperator.forEach((positions, identity) => {
     const series = displayPositionSeries(positions);
     if (!series.length) return;
@@ -2121,6 +2066,7 @@ function movementTrackLayer(id, source) {
     id,
     type: "line",
     source,
+    filter: ["!=", ["get", "kind"], "marker-trail"],
     layout: {"line-cap": "round", "line-join": "round"},
     paint: {
       "line-color": ["coalesce", ["get", "color"], "#82936f"],
@@ -2185,7 +2131,7 @@ function contactRouteLayer(id, source) {
     id, type: "line", source,
     filter: ["==", ["get", "kind"], "route"],
     layout: {"line-cap": "round", "line-join": "round"},
-    paint: {"line-color": "#c85f4f", "line-width": 4, "line-opacity": 0.92},
+    paint: {"line-color": ["get", "color"], "line-width": 4, "line-opacity": 0.92},
   };
 }
 
@@ -2194,13 +2140,13 @@ function contactPointLayer(id, source) {
     id, type: "symbol", source,
     filter: ["==", ["get", "kind"], "contact"],
     layout: {
-      "icon-image": "reticom-enemy", "icon-size": 1,
+      "icon-image": "reticom-contact", "icon-size": 1,
       "icon-allow-overlap": true, "icon-ignore-placement": true,
       "text-field": ["get", "label"], "text-size": 11,
       "text-font": ["Noto Sans Regular"],
       "text-offset": [0, 2.15], "text-anchor": "top",
     },
-    paint: {"text-color": "#dc796b", "text-halo-color": "#090c09", "text-halo-width": 2},
+    paint: {"text-color": ["get", "color"], "text-halo-color": "#090c09", "text-halo-width": 2},
   };
 }
 
@@ -2262,7 +2208,7 @@ function automaticReportLabelLayer(id, source) {
     id, type: "symbol", source,
     filter: ["==", ["get", "kind"], "auto-point"],
     layout: {
-      "text-field": ["get", "symbol"],
+      ...markerSymbolLayout,
       "text-font": ["Noto Sans Regular"],
       "text-size": ["interpolate", ["linear"], ["zoom"], 5, 8, 15, 10],
       "text-letter-spacing": -0.04,
@@ -2271,6 +2217,7 @@ function automaticReportLabelLayer(id, source) {
     },
     paint: {
       "text-color": ["coalesce", ["get", "color"], "#c46855"],
+      "icon-opacity": ["coalesce", ["get", "fadeOpacity"], 0.94],
       "text-opacity": ["coalesce", ["get", "fadeOpacity"], 0.94],
     },
   };
@@ -2518,7 +2465,7 @@ async function copyGridReference(button) {
 }
 
 function addOperationalMapLayers(map) {
-  addUnitMarkerImages(map);
+  addMarkerImages(map);
   addMgrsGridLayers(map, "verified");
   map.addSource("verified-events", {type: "geojson", data: {type: "FeatureCollection", features: []}});
   map.addSource("verified-tracks", {type: "geojson", data: {type: "FeatureCollection", features: []}});
@@ -2529,7 +2476,9 @@ function addOperationalMapLayers(map) {
   addDrawingDecorationLayers(map, "verified-draw-preview");
   map.addLayer(automaticReportAreaLayer("verified-automatic-areas", "verified-contacts"));
   map.addLayer(automaticReportAreaOutlineLayer("verified-automatic-area-outlines", "verified-contacts"));
+  map.addLayer(markerTrailLayer("verified-marker-trails", "verified-tracks"));
   map.addLayer(movementTrackLayer("verified-tracks", "verified-tracks"));
+  addNavigationLayers(map);
   map.addLayer({
     id: "verified-drawings",
     type: "line",
@@ -2595,7 +2544,8 @@ function addOperationalMapLayers(map) {
 }
 
 function addFieldMapLayers(map) {
-  addUnitMarkerImages(map);
+  const daylight = mapStyleMode === "hiking-light";
+  addMarkerImages(map);
   addMgrsGridLayers(map, "field");
   map.addSource("field-events", {type: "geojson", data: {type: "FeatureCollection", features: []}});
   map.addSource("field-tracks", {type: "geojson", data: {type: "FeatureCollection", features: []}});
@@ -2604,7 +2554,6 @@ function addFieldMapLayers(map) {
   map.addSource("field-draw-preview", {type: "geojson", data: {type: "FeatureCollection", features: []}});
   addDrawingDecorationLayers(map, "field-drawings");
   addDrawingDecorationLayers(map, "field-draw-preview");
-  map.addSource("field-navigation", {type: "geojson", data: {type: "FeatureCollection", features: []}});
   map.addSource("field-bearing", {type: "geojson", data: {type: "FeatureCollection", features: []}});
   map.addLayer(automaticReportAreaLayer("field-automatic-areas", "field-contacts"));
   map.addLayer(automaticReportAreaOutlineLayer("field-automatic-area-outlines", "field-contacts"));
@@ -2614,10 +2563,10 @@ function addFieldMapLayers(map) {
     source: "field-bearing",
     layout: {"line-cap": "butt"},
     paint: {
-      "line-color": "#c6c39b",
-      "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 16, 8],
-      "line-opacity": 0.08,
-      "line-blur": 3,
+      "line-color": daylight ? "#fff8e4" : "#c6c39b",
+      "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 16, daylight ? 5 : 8],
+      "line-opacity": daylight ? 0.9 : 0.08,
+      "line-blur": daylight ? 0 : 3,
     },
   });
   map.addLayer({
@@ -2626,36 +2575,14 @@ function addFieldMapLayers(map) {
     source: "field-bearing",
     layout: {"line-cap": "butt"},
     paint: {
-      "line-color": "#d2cfaa",
-      "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1, 16, 1.6],
-      "line-opacity": 0.42,
+      "line-color": daylight ? "#24474b" : "#d2cfaa",
+      "line-width": ["interpolate", ["linear"], ["zoom"], 5, daylight ? 2 : 1, 16, daylight ? 2.8 : 1.6],
+      "line-opacity": daylight ? 0.94 : 0.42,
     },
   });
+  map.addLayer(markerTrailLayer("field-marker-trails", "field-tracks"));
   map.addLayer(movementTrackLayer("field-tracks", "field-tracks"));
-  map.addLayer({
-    id: "field-navigation-route-casing",
-    type: "line",
-    source: "field-navigation",
-    filter: ["==", ["get", "mode"], "route"],
-    paint: {"line-color": "#111711", "line-width": 7, "line-opacity": 0.88},
-    layout: {"line-cap": "round", "line-join": "round"},
-  });
-  map.addLayer({
-    id: "field-navigation-route",
-    type: "line",
-    source: "field-navigation",
-    filter: ["==", ["get", "mode"], "route"],
-    paint: {"line-color": "#b4aa73", "line-width": 4, "line-opacity": 0.98},
-    layout: {"line-cap": "round", "line-join": "round"},
-  });
-  map.addLayer({
-    id: "field-navigation",
-    type: "line",
-    source: "field-navigation",
-    filter: ["!=", ["get", "mode"], "route"],
-    paint: {"line-color": "#b09a62", "line-width": 3, "line-opacity": 0.95, "line-dasharray": [2, 1.5]},
-    layout: {"line-cap": "round"},
-  });
+  addNavigationLayers(map);
   map.addLayer({
     id: "field-drawings",
     type: "line",
@@ -2707,6 +2634,20 @@ function addFieldMapLayers(map) {
   map.addLayer(automaticReportPointLayer("field-automatic-points", "field-contacts"));
   map.addLayer(automaticReportLabelLayer("field-automatic-symbols", "field-contacts"));
   map.addLayer(automaticReportCaptionLayer("field-automatic-captions", "field-contacts"));
+}
+
+function addNavigationLayers(map) {
+  const source = "field-navigation";
+  map.addSource(source, {type: "geojson", data: {type: "FeatureCollection", features: []}});
+  const route = ["==", ["get", "mode"], "route"];
+  const layout = {"line-cap": "round", "line-join": "round"};
+  map.addLayer({id: `${source}-route-casing`, type: "line", source, filter: route, layout,
+    paint: {"line-color": "#111711", "line-width": 7, "line-opacity": .88}});
+  map.addLayer({id: `${source}-route`, type: "line", source, filter: route, layout,
+    paint: {"line-color": "#b4aa73", "line-width": 4, "line-opacity": .98}});
+  map.addLayer({id: source, type: "line", source, filter: ["!=", ["get", "mode"], "route"],
+    paint: {"line-color": "#b09a62", "line-width": 3, "line-opacity": .95, "line-dasharray": [2, 1.5]},
+    layout: {"line-cap": "round"}});
 }
 
 function replaceMapStyle(map, addLayers) {
@@ -2791,6 +2732,12 @@ async function ensureMap() {
       locale: {"NavigationControl.ResetBearing": "North Up"},
     });
     map.addControl(new NavigationControl(), "top-right");
+    addThreeDControl(map, "top-right", {pointSource: "verified-events", locate: locateInThreeD,
+      places: intelPacks.places,
+      pathSources: ["verified-tracks", "shared-navigation", "field-navigation", "verified-drawings", "verified-draw-preview"],
+      drawingSources: ["verified-drawings"],
+      mountReports: (dialog, feedback, terrain) => mountThreeDMapReports(commandMapEditor, dialog, feedback, terrain),
+      addWaypoint: (location, button) => saveWaypoint("command", location, button)});
     await new Promise((resolve, reject) => {
       const onError = event => {
         if (event.sourceId === HIKING_RELIEF) return;
@@ -2802,6 +2749,7 @@ async function ensureMap() {
     });
     addOperationalMapLayers(map);
     intelPacks.attachMap(map, {Popup});
+    mapFiles.attach(map, Popup);
     sharedNavigation.attachMap(map, Popup);
     operationalMap = map;
     commandPointing = new HeadingOverlay(map, pointingTracker, () => localIdentityHash);
@@ -2851,12 +2799,16 @@ async function renderMap(events, {preserveView = false} = {}) {
         markerColor: marker?.color || "",
         senderHash: event.network?.sender_hash || "",
         callsign: event.callsign || "",
+        movable: event.movable === true, moveId: event.position_view?.update_id || "",
         removable: event.type === "marker.created" && !event.private_ai && (currentTeamAdmin || event.network?.sender_hash === localIdentityHash),
         ...reportProperties(event),
         },
       };
     });
     map.getSource("verified-events").setData({type: "FeatureCollection", features});
+    operatorFocusByMap.get(map)?.update(locations);
+    if (waypointNavigation?.targetKind === "operator") updateOperatorNavigationTarget(locations);
+    if (waypointNavigation && commandDisplay()) renderWaypointNavigationLine();
     map.getSource("verified-tracks").setData(movementTracks(events));
     map.getSource("verified-contacts").setData(contacts);
     map.getSource("verified-drawings").setData({
@@ -2878,7 +2830,7 @@ async function renderMap(events, {preserveView = false} = {}) {
     ];
     if (!preserveView && shouldInitiallyFrameMap(commandMapHasFramedData, coordinates.length)) {
       commandMapHasFramedData = true;
-      if (commandMapEditor?.drawMode) return;
+      if (commandMapEditor?.drawMode || movingMapPoint(map) || operatorFocusByMap.get(map)?.following || waypointNavigation) return;
       const lons = coordinates.map((point) => point[0]);
       const lats = coordinates.map((point) => point[1]);
       const bounds = [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
@@ -2950,8 +2902,15 @@ async function ensureFieldMap() {
       updateMapStyleUi();
     }
     map.addControl(new NavigationControl(), "top-right");
+    addThreeDControl(map, "top-right", {pointSource: "field-events", locate: locateInThreeD,
+      places: intelPacks.places,
+      pathSources: ["field-tracks", "shared-navigation", "field-navigation", "field-drawings", "field-draw-preview"],
+      drawingSources: ["field-drawings"],
+      mountReports: (dialog, feedback, terrain) => mountThreeDMapReports(fieldMapEditor, dialog, feedback, terrain),
+      addWaypoint: (location, button) => saveWaypoint("field", location, button)});
     addFieldMapLayers(map);
     intelPacks.attachMap(map, {Popup});
+    mapFiles.attach(map, Popup);
     if (commsOnly) intelPacks.setMapPaused(map, true);
     sharedNavigation.attachMap(map, Popup);
     fieldMap = map;
@@ -3008,7 +2967,7 @@ function syncWaypointMarkers(map, locations) {
             id: current.id,
             kind: "marker",
             mapKind: "marker",
-            markerType: "waypoint",
+            markerType: "waypoint", movable: current.movable === true, moveId: current.position_view?.update_id || "",
             label: current.display_label || current.label,
             removable: role === "gateway" || currentTeamAdmin || current.network?.sender_hash === localIdentityHash,
           },
@@ -3045,7 +3004,7 @@ async function renderFieldMap(events, {preserveView = localMapPositionHasCentere
     updateFieldCompassMapTargets(fieldBearingOrigin, locations, contacts);
     syncWaypointMarkers(map, locations);
     const mapSignature = [
-      ...locations.map((event) => `${event.id}:${event.lat}:${event.lon}:${event.type === "position.updated" ? locationTime(event) : ""}:${event.display_label || event.label || event.callsign}:${JSON.stringify(reportProperties(event))}`),
+      ...locations.map((event) => `${event.id}:${event.lat}:${event.lon}:${event.type === "position.updated" ? locationTime(event) : ""}:${event.display_label || event.label || event.callsign}:${JSON.stringify(reportProperties(event))}:${JSON.stringify(event.position_view?.trail || [])}`),
       ...drawings.map((event) => `${event.id}:${event.points.length}:${event.points[0]?.join(":")}:${event.points[event.points.length - 1]?.join(":")}`),
       ...contacts.features.map((feature) => `${feature.properties.id}:${feature.properties.kind}:${feature.geometry.coordinates.flat().join(":")}`),
     ].join("|");
@@ -3077,6 +3036,7 @@ async function renderFieldMap(events, {preserveView = localMapPositionHasCentere
             markerColor: marker?.color || "",
             senderHash: event.network?.sender_hash || "",
             callsign: event.callsign || "",
+            movable: event.movable === true, moveId: event.position_view?.update_id || "",
             removable: event.type === "marker.created" && !event.private_ai && (currentTeamAdmin || event.network?.sender_hash === localIdentityHash),
             queued: event.network?.queued === true,
             ...reportProperties(event),
@@ -3098,29 +3058,26 @@ async function renderFieldMap(events, {preserveView = localMapPositionHasCentere
       });
       lastFieldMapSignature = mapSignature;
     }
+    operatorFocusByMap.get(map)?.update(locations);
     if (waypointNavigation?.targetKind === "operator") {
-      const latestTarget = latestOperatorMapTarget(locations, waypointNavigation.id);
-      if (latestTarget) {
-        const targetMoved = distanceMeters(waypointNavigation.target, latestTarget.target) >= 25;
-        if (targetMoved) {
-          waypointNavigation.shareDirty = true;
-          waypointNavigation.shareGeneration = (waypointNavigation.shareGeneration || 0) + 1;
-        }
-        waypointNavigation.target = latestTarget.target;
-        waypointNavigation.label = latestTarget.label;
-        $("waypointNavigationLabel").textContent = latestTarget.label;
-        if (targetMoved && waypointNavigation.mode === "route") {
-          waypointNavigation.routeCoordinates = null;
-          waypointNavigation.routeOrigin = null;
-          waypointNavigation.routeError = "";
-          waypointNavigation.centered = false;
-        }
-      }
+      updateOperatorNavigationTarget(locations);
       renderWaypointNavigationLine();
     } else {
       if (waypointNavigation?.targetKind === "waypoint" && !waypointNavigation.pinnedRoute && mapDataChanged) {
         const waypoints = locations.filter(event => event.type === "marker.created" && event.marker_type === "waypoint");
-        if (waypoints.some(event => event.id === waypointNavigation.id)) {
+        const current = waypoints.find(event => event.id === waypointNavigation.id);
+        if (current) {
+          if (current.lon !== waypointNavigation.target[0] || current.lat !== waypointNavigation.target[1]) {
+            waypointNavigation.routeAbortController?.abort();
+            Object.assign(waypointNavigation, {target: [current.lon, current.lat], routeCoordinates: null,
+              routeAbortController: null, routeLoading: false, routeOrigin: null, lastRouteAttempt: 0,
+              routeError: "", roadCheck: null, shareDirty: true, shareGeneration: (waypointNavigation.shareGeneration || 0) + 1});
+            if (waypointNavigation.currentPoint && waypointNavigation.mode === "route") {
+              void requestCalculatedRoute(waypointNavigation.currentPoint);
+            } else if (waypointNavigation.sharing) {
+              void publishNavigation(waypointNavigation);
+            }
+          }
           updateNavigationWaypoints(waypointNavigation, waypoints);
           $("waypointNavigationLabel").textContent = navigationWaypointLabel(waypointNavigation);
         } else {
@@ -3135,7 +3092,8 @@ async function renderFieldMap(events, {preserveView = localMapPositionHasCentere
       ...drawings.flatMap((event) => event.points),
       ...contacts.features.filter((feature) => feature.geometry.type === "Point").map((feature) => feature.geometry.coordinates),
     ];
-    if (!preserveView && coordinates.length && mapDataChanged && !markerWasAdded && !fieldMapEditor?.drawMode && !waypointNavigation) {
+    if (!preserveView && coordinates.length && mapDataChanged && !markerWasAdded && !fieldMapEditor?.drawMode
+        && !movingMapPoint(map) && !waypointNavigation && !operatorFocusByMap.get(map)?.following) {
       const lons = coordinates.map((point) => point[0]);
       const lats = coordinates.map((point) => point[1]);
       map.fitBounds(
@@ -3181,6 +3139,7 @@ function createMapEditor(map, {menuId, contextMenuId, paletteId, controlsId, tex
     longPressStart: null,
     longPressPointerId: null,
     activeTouchPointers: new Set(),
+    ignoreRadialClick: false,
     drawMode: false,
     reviewing: false,
     drawShape: "trace",
@@ -3189,13 +3148,16 @@ function createMapEditor(map, {menuId, contextMenuId, paletteId, controlsId, tex
     lastScreenPoint: null,
     lastPointerType: "mouse",
   };
+  editor.contextMenu.append($("mapContextMenuActions").content.cloneNode(true));
+  if (scope !== "command") editor.contextMenu.querySelector("[data-command-position]").remove();
   editor.controls.innerHTML = drawingReviewHtml();
   editor.contextMenu.querySelector("[data-command-position]")?.addEventListener("click", async () => {
-    if (!editor.location) return;
+    const location = editor.location;
+    if (!location) return;
     try {
-      const response = await fetch(apiUrl("/api/command/position"), {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(editor.location)});
+      const response = await fetch(apiUrl("/api/command/position"), {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(location)});
       if (!response.ok) throw new Error((await response.json()).detail || "Could not set Command position");
-      closeMapRadial(editor);
+      if (editor.location === location) closeMapRadial(editor);
       toast("Command position saved. Relative Command reports use this point.");
     } catch (error) { toast(error.message, true); }
   });
@@ -3243,20 +3205,27 @@ function createMapEditor(map, {menuId, contextMenuId, paletteId, controlsId, tex
   });
   editor.reportComposer.addEventListener("submit", async event => {
     event.preventDefault();
-    if (!editor.location) return;
+    const location = editor.location;
+    if (!location) return;
     const form = editor.reportComposer;
+    const feedback = editor.terrainReports?.feedback || toast;
     let draft;
     try {
-      draft = reportDraft(editor.reportType, editor.location, form.querySelector("textarea").value,
+      draft = reportDraft(editor.reportType, location, form.querySelector("textarea").value,
         form.querySelector("[data-report-urgent]").checked);
-    } catch (error) { return toast(error.message, true); }
-    const camera = captureMapCamera(editor.map);
+    } catch (error) { return feedback(error.message, true); }
+    const camera = editor.terrainReports ? null : captureMapCamera(editor.map);
     const result = await send(draft, form.querySelector('[type="submit"]'));
-    if (result) {
-      closeMapRadial(editor);
-      await refreshMapEditor(editor);
-      restoreMapCamera(editor.map, camera);
+    if (!result) {
+      if (editor.location === location && editor.terrainReports) feedback("Could not share report. Try again.");
+      return;
     }
+    if (editor.location === location) {
+      if (editor.terrainReports) feedback(result.delivery.status === "queued" ? "Report saved locally · queued" : "Report shared");
+      closeMapRadial(editor);
+    }
+    await refreshMapEditor(editor);
+    if (camera) restoreMapCamera(editor.map, camera);
   });
   editor.controls.querySelectorAll("[data-drawing-color]").forEach(input => { input.name = `${scope}-drawing-color`; });
   editor.sendButton = editor.controls.querySelector("[data-send-map-drawing]");
@@ -3271,9 +3240,22 @@ function createMapEditor(map, {menuId, contextMenuId, paletteId, controlsId, tex
     updateDrawPreview(editor);
   });
   renderMapMarkerPalette(editor.palette);
+  for (const surface of [editor.menu, editor.contextMenu, editor.palette]) {
+    for (const button of surface.querySelectorAll("[data-quick-marker]")) {
+      const canvas = markerSymbolCanvas(button.dataset.quickMarker);
+      if (!canvas) continue;
+      canvas.className = "report-glyph";
+      canvas.setAttribute("aria-hidden", "true");
+      button.firstElementChild.replaceWith(canvas);
+    }
+  }
   [editor.menu, editor.contextMenu, editor.palette].forEach((menu) => {
-    menu.addEventListener("click", (event) => handleMapMenuAction(editor, event));
+    menu.addEventListener("click", (event) => {
+      if (menu === editor.menu && editor.ignoreRadialClick && event.detail) return;
+      handleMapMenuAction(editor, event);
+    });
   });
+  editor.menu.addEventListener("pointerdown", () => { editor.ignoreRadialClick = false; });
   editor.contextMenu.addEventListener("keydown", (event) => navigateMapContextMenu(editor, event));
   document.addEventListener("pointerdown", (event) => {
     const surfaces = [editor.menu, editor.contextMenu, editor.palette, editor.textComposer, editor.reportComposer, editor.locationInfo];
@@ -3284,13 +3266,12 @@ function createMapEditor(map, {menuId, contextMenuId, paletteId, controlsId, tex
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") closeMapRadial(editor);
   });
-  map.on("movestart", () => { if (editor.locationInfo.classList.contains("hidden")) closeMapRadial(editor); });
+  map.on("movestart", () => { if (!editor.terrainReports && editor.locationInfo.classList.contains("hidden")) closeMapRadial(editor); });
   editor.controls.querySelector("[data-clear-map-drawing]").addEventListener("click", () => {
     editor.reviewing = false;
     editor.review.classList.add("hidden");
     editor.controls.classList.remove("is-reviewing");
-    editor.map.dragPan.disable();
-    editor.map.getCanvas().classList.add("free-draw-active");
+    setMapDrawingInput(editor, true);
     editor.drawLabel.textContent = "DRAW ON THE MAP";
     editor.points = [];
     editor.lastScreenPoint = null;
@@ -3302,35 +3283,49 @@ function createMapEditor(map, {menuId, contextMenuId, paletteId, controlsId, tex
     event.preventDefault();
     const input = editor.textComposer.querySelector("input");
     const label = input.value.trim();
-    if (!label) return toast("Enter map text first", true);
+    const feedback = editor.terrainReports?.feedback || toast;
+    if (!label) return feedback("Enter map text first", true);
     const location = editor.location;
     if (!location) return closeMapRadial(editor);
     const submit = editor.textComposer.querySelector('button[type="submit"]');
     const result = await send({type: "marker.created", lat: location.lat, lon: location.lon, marker_type: "text", label}, submit);
     if (result) {
-      input.value = "";
-      closeMapRadial(editor);
+      if (editor.location === location) {
+        input.value = "";
+        closeMapRadial(editor);
+        editor.terrainReports?.feedback("Text added to map");
+      }
       await refreshMapEditor(editor);
-    }
+    } else if (editor.location === location) editor.terrainReports?.feedback("Could not add map text. Try again.");
   });
   editor.sendButton.addEventListener("click", async (event) => {
+    const draftPoints = editor.points;
     const points = sampleDrawing(editor.points);
-    if (points.length < 2) return toast("Draw a trace first", true);
+    const feedback = editor.terrainReports?.feedback || toast;
+    if (points.length < 2) return feedback("Draw a trace first", true);
     const draft = mapDrawingDraft(editor);
-    if (draft.drawing_type === "area" && !validDrawingArea(points)) return toast("Draw an area with at least three corners", true);
-    const camera = captureMapCamera(editor.map);
+    if (draft.drawing_type === "area" && !validDrawingArea(points)) return feedback("Draw an area with at least three corners", true);
+    const camera = editor.terrainReports ? null : captureMapCamera(editor.map);
     const result = await send({...draft, points}, event.currentTarget);
     if (result) {
       // Keep drawMode set while refreshing so the first drawing cannot auto-fit.
       await refreshMapEditor(editor);
-      stopMapDrawing(editor);
-      restoreMapCamera(editor.map, camera);
-    }
+      if (editor.points === draftPoints) {
+        stopMapDrawing(editor);
+        editor.terrainReports?.feedback(result.delivery.status === "queued" ? "Drawing saved locally · queued" : "Drawing shared");
+      }
+      if (camera) restoreMapCamera(editor.map, camera);
+    } else if (editor.points === draftPoints) editor.terrainReports?.feedback("Could not share drawing. Try again.");
   });
   return editor;
 }
 
 async function handleMapMenuAction(editor, event) {
+  const contextPage = event.target.closest("[data-context-page]");
+  if (contextPage) {
+    setMapContextPage(editor, contextPage.dataset.contextPage);
+    return;
+  }
   if (event.target.closest("[data-close-map-radial]")) {
     if (editor.menu.dataset.page === "draw") {
       setMapRadialPage(editor, "primary");
@@ -3364,21 +3359,13 @@ async function handleMapMenuAction(editor, event) {
       openMapReportComposer(editor, markerType);
       return;
     }
+    const feedback = editor.terrainReports?.feedback;
     closeMapRadial(editor, true);
-    const labels = {car: "Car", tank: "Tank", helicopter: "Helicopter", airplane: "Airplane"};
-    const tactical = tacticalMarker(markerType);
-    const visibleEvents = editor.scope === "command" ? commandEvents : fieldEvents;
-    const result = await send({
-      type: "marker.created",
-      lat: location.lat,
-      lon: location.lon,
-      marker_type: markerType,
-      label: markerType === "waypoint"
-        ? nextWaypointLabel(visibleEvents)
-        : tactical?.label || labels[markerType] || markerType[0].toUpperCase() + markerType.slice(1),
-    }, markerButton);
-    editor.location = null;
-    if (result) await refreshMapEditor(editor);
+    const saved = await saveWaypoint(editor.scope, location, markerButton);
+    if (editor.location === location) {
+      editor.location = null;
+      if (feedback) feedback(saved ? "Waypoint added" : "Could not add waypoint. Try again.");
+    }
     return;
   }
   const drawButton = event.target.closest("[data-map-draw]");
@@ -3386,25 +3373,47 @@ async function handleMapMenuAction(editor, event) {
 }
 
 function navigateMapContextMenu(editor, event) {
-  const items = [...editor.contextMenu.querySelectorAll('[role="menuitem"]')];
-  const current = items.indexOf(document.activeElement);
+  const menu = editor.contextMenu;
+  const items = [...menu.querySelectorAll('[data-context-panel]:not([hidden]) [role="menuitem"]')];
+  const active = document.activeElement;
+  const current = items.indexOf(active);
+  const inDraw = menu.dataset.page === "draw";
+  if ((inDraw && ["ArrowLeft", "Escape"].includes(event.key)) ||
+      (event.key === "ArrowRight" && active?.dataset.contextPage === "draw")) {
+    event.preventDefault();
+    event.stopPropagation();
+    setMapContextPage(editor, inDraw ? "primary" : "draw");
+    return;
+  }
   let next = current;
   if (event.key === "ArrowDown") next = (current + 1) % items.length;
-  else if (event.key === "ArrowUp") next = (current - 1 + items.length) % items.length;
+  else if (event.key === "ArrowUp") next = current <= 0 ? items.length - 1 : current - 1;
   else if (event.key === "Home") next = 0;
   else if (event.key === "End") next = items.length - 1;
   else if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
     closeMapRadial(editor);
     editor.map.getCanvas().focus({preventScroll: true});
     return;
+  } else if (event.key === "Tab") {
+    closeMapRadial(editor);
+    return;
   } else return;
   event.preventDefault();
-  items[next].focus({preventScroll: true});
+  items[next]?.focus({preventScroll: true});
 }
 
 async function refreshMapEditor(editor) {
   if (editor.scope === "command") await refresh();
   else await refreshFeed();
+}
+
+async function saveWaypoint(scope, {lat, lon}, button) {
+  const events = scope === "command" ? commandEvents : fieldEvents;
+  const result = await send({type: "marker.created", marker_type: "waypoint", lat, lon, label: nextWaypointLabel(events)}, button);
+  if (result) await refreshMapEditor({scope});
+  return result;
 }
 
 function setMapRadialPage(editor, page) {
@@ -3421,15 +3430,69 @@ function setMapRadialPage(editor, page) {
 
 function closeMapRadial(editor, preserveLocation = false) {
   if (!editor) return;
+  editor.ignoreRadialClick = false;
   editor.menu.classList.add("hidden");
   editor.contextMenu.classList.add("hidden");
   editor.palette.classList.add("hidden");
   editor.textComposer.classList.add("hidden");
   editor.reportComposer?.classList.add("hidden");
-  if (editor.locationInfo?.contains(document.activeElement)) editor.map.getCanvas().focus({preventScroll: true});
+  if (editor.locationInfo?.contains(document.activeElement)) (editor.terrainReports?.canvas || editor.map.getCanvas()).focus({preventScroll: true});
   editor.locationInfo?.classList.add("hidden");
   setMapRadialPage(editor, "primary");
   if (!preserveLocation) editor.location = null;
+}
+
+function mountThreeDMapReports(editor, dialog, feedback, terrain) {
+  if (!editor) return;
+  if (editor.drawMode) stopMapDrawing(editor);
+  closeMapRadial(editor);
+  const radial = editor.menu;
+  const label = radial.getAttribute("aria-label");
+  radial.classList.add("terrain-report-wheel");
+  radial.setAttribute("aria-label", "3D map actions");
+  const panels = [radial, editor.palette, editor.reportComposer, editor.locationInfo, editor.textComposer, editor.controls];
+  const anchors = panels.map(panel => [panel, panel.parentNode, panel.nextSibling]);
+  // Restore consecutive panels in DOM order even when their next sibling is also moved.
+  const restoreOrder = anchors.sort(([left], [right]) => left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING ? 1 : -1);
+  for (const panel of panels) {
+    panel.style.removeProperty("left");
+    panel.style.removeProperty("top");
+  }
+  dialog.append(...panels);
+  editor.terrainReports = {...terrain, feedback};
+  const onPointer = event => handleMapDrawingPointer(editor, terrain.canvas, event);
+  for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture"]) {
+    terrain.canvas.addEventListener(type, onPointer, true);
+  }
+  return {
+    open(location, x, y, fromHold) {
+      closeMapRadial(editor);
+      editor.location = location;
+      editor.ignoreRadialClick = fromHold;
+      radial.style.left = `${Math.max(140, Math.min(dialog.clientWidth - 140, x))}px`;
+      radial.style.top = `${Math.max(140, Math.min(dialog.clientHeight - 140, y))}px`;
+      radial.classList.remove("hidden");
+      setMapRadialPage(editor, "primary");
+    },
+    isDrawing: () => editor.drawMode,
+    dismiss() {
+      if (editor.drawMode) {
+        stopMapDrawing(editor);
+        return true;
+      }
+      if (panels.every(panel => panel.classList.contains("hidden"))) return false;
+      closeMapRadial(editor);
+      return true;
+    },
+    close() {
+      if (editor.drawMode) stopMapDrawing(editor);
+      closeMapRadial(editor);
+      editor.terrainReports = undefined;
+      radial.classList.remove("terrain-report-wheel");
+      radial.setAttribute("aria-label", label);
+      for (const [panel, origin, next] of restoreOrder) origin.insertBefore(panel, next);
+    },
+  };
 }
 
 function renderMapMarkerPalette(palette) {
@@ -3453,12 +3516,12 @@ function openMapMarkerPalette(editor) {
   editor.menu.classList.add("hidden");
   editor.contextMenu.classList.add("hidden");
   editor.textComposer.classList.add("hidden");
-  const canvas = editor.map.getCanvas();
   const coarse = window.matchMedia("(pointer: coarse), (max-width: 720px)").matches;
-  if (coarse) {
+  if (coarse || editor.terrainReports) {
     editor.palette.style.removeProperty("left");
     editor.palette.style.removeProperty("top");
   } else {
+    const canvas = editor.map.getCanvas();
     const point = editor.map.project([editor.location.lon, editor.location.lat]);
     const width = Math.min(380, canvas.clientWidth - 24);
     const height = Math.min(440, canvas.clientHeight - 24);
@@ -3488,18 +3551,31 @@ function openMapRadial(editor, x, y) {
 function openMapContextMenu(editor, x, y) {
   if (editor.drawMode) return;
   closeMapRadial(editor);
-  const canvas = editor.map.getCanvas();
-  editor.contextMenu.classList.remove("hidden");
-  const menuWidth = 204;
-  const menuHeight = editor.contextMenu.offsetHeight;
-  const gutter = 8;
-  const safeX = Math.max(gutter, Math.min(canvas.clientWidth - menuWidth - gutter, x));
-  const safeY = Math.max(gutter, Math.min(canvas.clientHeight - menuHeight - gutter, y));
+  const menu = editor.contextMenu;
+  delete menu.dataset.page;
+  menu.style.left = `${x}px`;
+  menu.style.top = `${y}px`;
   const coordinate = editor.map.unproject([x, y]);
   editor.location = {lat: coordinate.lat, lon: coordinate.lng};
-  editor.contextMenu.style.left = `${safeX}px`;
-  editor.contextMenu.style.top = `${safeY}px`;
-  editor.contextMenu.querySelector('[role="menuitem"]').focus({preventScroll: true});
+  menu.classList.remove("hidden");
+  setMapContextPage(editor, "primary");
+}
+
+function setMapContextPage(editor, page) {
+  const menu = editor.contextMenu;
+  const returning = menu.dataset.page === "draw" && page === "primary";
+  menu.dataset.page = page;
+  for (const panel of menu.querySelectorAll("[data-context-panel]")) panel.hidden = panel.dataset.contextPanel !== page;
+  const canvas = editor.map.getCanvas();
+  const gutter = 8;
+  const x = Math.max(gutter, Math.min(canvas.clientWidth - menu.offsetWidth - gutter, parseFloat(menu.style.left)));
+  const y = Math.max(gutter, Math.min(canvas.clientHeight - menu.offsetHeight - gutter, parseFloat(menu.style.top)));
+  menu.style.left = `${x}px`;
+  menu.style.top = `${y}px`;
+  menu.scrollTop = 0;
+  const target = returning ? '[data-context-page="draw"]'
+    : page === "draw" ? "[data-map-draw]" : '[data-context-panel="primary"] [role="menuitem"]';
+  menu.querySelector(target).focus({preventScroll: true});
 }
 
 function renderMapLocationDistance(editor, position = cachedLocationPosition()) {
@@ -3535,10 +3611,12 @@ async function openMapLocationInfo(editor) {
   panel.querySelector("[data-location-maps]").href = info.mapsUrl;
   renderMapLocationDistance(editor);
   panel.classList.remove("hidden");
-  const canvas = editor.map.getCanvas();
-  const point = editor.map.project([location.lon, location.lat]);
-  panel.style.left = `${Math.max(12, Math.min(canvas.clientWidth - panel.offsetWidth - 12, point.x - panel.offsetWidth / 2))}px`;
-  panel.style.top = `${Math.max(12, Math.min(canvas.clientHeight - panel.offsetHeight - 12, point.y + 12))}px`;
+  if (!editor.terrainReports) {
+    const canvas = editor.map.getCanvas();
+    const point = editor.map.project([location.lon, location.lat]);
+    panel.style.left = `${Math.max(12, Math.min(canvas.clientWidth - panel.offsetWidth - 12, point.x - panel.offsetWidth / 2))}px`;
+    panel.style.top = `${Math.max(12, Math.min(canvas.clientHeight - panel.offsetHeight - 12, point.y + 12))}px`;
+  }
   panel.querySelector('[data-location-copy="gps"]').focus({preventScroll: true});
   try {
     const mgrs = await mgrsLibrary();
@@ -3552,17 +3630,17 @@ async function openMapLocationInfo(editor) {
 
 function openMapTextComposer(editor) {
   if (!editor.location) return;
-  editor.menu.classList.add("hidden");
-  editor.contextMenu.classList.add("hidden");
-  editor.palette.classList.add("hidden");
-  const canvas = editor.map.getCanvas();
-  const point = editor.map.project([editor.location.lon, editor.location.lat]);
-  const width = Math.min(320, canvas.clientWidth - 24);
-  const height = 126;
-  const left = Math.max(12, Math.min(canvas.clientWidth - width - 12, point.x - width / 2));
-  const top = Math.max(12, Math.min(canvas.clientHeight - height - 12, point.y + 12));
-  editor.textComposer.style.left = `${left}px`;
-  editor.textComposer.style.top = `${top}px`;
+  closeMapRadial(editor, true);
+  if (!editor.terrainReports) {
+    const canvas = editor.map.getCanvas();
+    const point = editor.map.project([editor.location.lon, editor.location.lat]);
+    const width = Math.min(320, canvas.clientWidth - 24);
+    const height = 126;
+    const left = Math.max(12, Math.min(canvas.clientWidth - width - 12, point.x - width / 2));
+    const top = Math.max(12, Math.min(canvas.clientHeight - height - 12, point.y + 12));
+    editor.textComposer.style.left = `${left}px`;
+    editor.textComposer.style.top = `${top}px`;
+  }
   editor.textComposer.classList.remove("hidden");
   editor.textComposer.querySelector("input").focus({preventScroll: true});
 }
@@ -3577,10 +3655,12 @@ function openMapReportComposer(editor, type) {
   const required = ["note", "other"].includes(type);
   form.querySelector("textarea").required = required;
   form.querySelector("[data-report-description-hint]").textContent = required ? "required" : "optional";
-  const canvas = editor.map.getCanvas();
-  const point = editor.map.project([editor.location.lon, editor.location.lat]);
-  form.style.left = `${Math.max(12, Math.min(canvas.clientWidth - 348, point.x - 168))}px`;
-  form.style.top = `${Math.max(12, Math.min(canvas.clientHeight - 310, point.y))}px`;
+  if (!editor.terrainReports) {
+    const canvas = editor.map.getCanvas();
+    const point = editor.map.project([editor.location.lon, editor.location.lat]);
+    form.style.left = `${Math.max(12, Math.min(canvas.clientWidth - 348, point.x - 168))}px`;
+    form.style.top = `${Math.max(12, Math.min(canvas.clientHeight - 310, point.y))}px`;
+  }
   form.classList.remove("hidden");
   // Don't summon the phone keyboard for reports that need no description.
   form.querySelector(required ? "textarea" : "[data-report-urgent]").focus({preventScroll: true});
@@ -3601,15 +3681,26 @@ function mapDrawingDraft(editor) {
 }
 
 function updateDrawPreview(editor) {
-  if (!editor?.map.getSource(editor.previewSource)) return;
-  editor.map.getSource(editor.previewSource).setData({
+  if (!editor) return;
+  const draft = mapDrawingDraft(editor);
+  editor.map.getSource(editor.previewSource)?.setData({
     type: "FeatureCollection",
-    features: editor.points.length >= 2 ? drawingFeatures(mapDrawingDraft(editor), {}, drawingGeometry(mapDrawingDraft(editor))) : [],
+    features: editor.points.length >= 2 ? drawingFeatures(draft, {}, drawingGeometry(draft)) : [],
   });
   const invalidArea = editor.drawShape === "area" && !validDrawingArea(editor.points);
   editor.sendButton.disabled = !editor.reviewing || editor.points.length < 2 || invalidArea;
   editor.controls.querySelector("[data-drawing-feedback]").textContent = invalidArea
     ? "Area needs at least three corners enclosing space" : "Preview only · not shared yet";
+}
+
+function setMapDrawingInput(editor, active) {
+  if (editor.terrainReports) {
+    editor.terrainReports.setDrawingInput(active);
+    return;
+  }
+  if (active) editor.map.dragPan.disable();
+  else editor.map.dragPan.enable();
+  editor.map.getCanvas().classList.toggle("free-draw-active", active);
 }
 
 function startMapDrawing(editor, shape = "trace") {
@@ -3628,12 +3719,12 @@ function startMapDrawing(editor, shape = "trace") {
   editor.drawing = false;
   editor.points = [];
   editor.lastScreenPoint = null;
-  editor.map.dragPan.disable();
-  editor.map.getCanvas().classList.add("free-draw-active");
+  setMapDrawingInput(editor, true);
   editor.controls.classList.remove("hidden");
   editor.drawLabel.textContent = `DRAW ${shape.toUpperCase()}`;
   updateDrawPreview(editor);
-  toast(shape === "arrow" ? "Drag from the arrow start to its point" : "Draw, then lift to name and style it");
+  const feedback = editor.terrainReports?.feedback || toast;
+  feedback(shape === "arrow" ? "Drag from the arrow start to its point" : "Draw, then lift to name and style it");
 }
 
 function stopMapDrawing(editor) {
@@ -3645,22 +3736,57 @@ function stopMapDrawing(editor) {
   editor.drawing = false;
   editor.points = [];
   editor.lastScreenPoint = null;
-  editor.map.dragPan.enable();
-  editor.map.getCanvas().classList.remove("free-draw-active");
+  setMapDrawingInput(editor, false);
   editor.controls.classList.add("hidden");
   updateDrawPreview(editor);
+  editor.terrainReports?.feedback();
 }
 
 function addMapDrawPoint(editor, canvas, event) {
   const rect = canvas.getBoundingClientRect();
   const screen = [event.clientX - rect.left, event.clientY - rect.top];
   if (editor.lastScreenPoint && Math.hypot(screen[0] - editor.lastScreenPoint[0], screen[1] - editor.lastScreenPoint[1]) < 5) return;
-  const coordinate = editor.map.unproject(screen);
-  const point = [((coordinate.lng + 180) % 360 + 360) % 360 - 180, coordinate.lat];
+  const terrain = editor.terrainReports;
+  const point = terrain ? terrain.pickDrawingPoint(...screen) : editor.map.unproject(screen).toArray();
+  if (!point) return;
+  point[0] = ((point[0] + 180) % 360 + 360) % 360 - 180;
   if (editor.drawShape === "arrow" && editor.points.length) editor.points = [editor.points[0], point];
   else editor.points.push(point);
+  if (terrain) terrain.stroke(screen, editor.lastScreenPoint, editor.drawShape);
+  else updateDrawPreview(editor);
   editor.lastScreenPoint = screen;
+}
+
+function handleMapDrawingPointer(editor, canvas, event) {
+  if (!editor.drawMode) return false;
+  if (event.type === "pointerdown" && !editor.reviewing && !editor.drawing && event.button === 0 && event.isPrimary) {
+    editor.drawing = true;
+    editor.drawPointerId = event.pointerId;
+    editor.points = [];
+    editor.lastScreenPoint = null;
+    canvas.setPointerCapture(event.pointerId);
+  }
+  if (!editor.drawing || event.pointerId !== editor.drawPointerId) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  const cancelled = event.type === "pointercancel" || event.type === "lostpointercapture";
+  if (!cancelled) addMapDrawPoint(editor, canvas, event);
+  if (!cancelled && event.type !== "pointerup") return true;
+  editor.drawing = false;
+  editor.points = cancelled ? [] : sampleDrawing(editor.points);
+  if (editor.points.length >= 2) {
+    editor.reviewing = true;
+    editor.review.classList.remove("hidden");
+    editor.controls.classList.add("is-reviewing");
+    editor.drawLabel.textContent = "REVIEW DRAWING";
+    setMapDrawingInput(editor, false);
+    editor.terrainReports?.feedback();
+  } else if (editor.terrainReports) {
+    setMapDrawingInput(editor, true);
+    if (!cancelled) editor.terrainReports.feedback("Draw on a loaded 3D surface");
+  }
   updateDrawPreview(editor);
+  return true;
 }
 
 function installMapEditorGestures(editor) {
@@ -3675,18 +3801,9 @@ function installMapEditorGestures(editor) {
     openMapContextMenu(editor, x, y);
   }, true);
   canvas.addEventListener("pointerdown", (event) => {
+    if (movingMapPoint(editor.map)) return;
     editor.lastPointerType = event.pointerType;
-    if (editor.drawMode && !editor.reviewing && !editor.drawing && event.button === 0) {
-      event.preventDefault();
-      event.stopPropagation();
-      editor.drawing = true;
-      editor.drawPointerId = event.pointerId;
-      editor.points = [];
-      editor.lastScreenPoint = null;
-      canvas.setPointerCapture(event.pointerId);
-      addMapDrawPoint(editor, canvas, event);
-      return;
-    }
+    if (handleMapDrawingPointer(editor, canvas, event)) return;
     if (event.pointerType !== "touch") return;
     editor.activeTouchPointers.add(event.pointerId);
     clearMapLongPress(editor);
@@ -3702,43 +3819,25 @@ function installMapEditorGestures(editor) {
         return;
       }
       openMapRadial(editor, event.clientX - rect.left, event.clientY - rect.top);
+      // Releasing the long press can otherwise click the action under the finger.
+      editor.ignoreRadialClick = true;
       editor.longPressTimer = null;
     }, 550);
   }, true);
   canvas.addEventListener("pointermove", (event) => {
-    if (editor.drawMode && editor.drawing && event.pointerId === editor.drawPointerId) {
-      event.preventDefault();
-      event.stopPropagation();
-      addMapDrawPoint(editor, canvas, event);
-      return;
-    }
+    if (handleMapDrawingPointer(editor, canvas, event)) return;
     if (event.pointerType === "touch" && editor.activeTouchPointers.size !== 1) clearMapLongPress(editor);
     if (editor.longPressStart && event.pointerId === editor.longPressPointerId
         && Math.hypot(event.clientX - editor.longPressStart.x, event.clientY - editor.longPressStart.y) > 10) clearMapLongPress(editor);
   }, true);
   const endPointer = (event) => {
-    if (editor.drawMode && editor.drawing && event.pointerId === editor.drawPointerId) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.type !== "pointercancel") addMapDrawPoint(editor, canvas, event);
-      editor.drawing = false;
-      if (event.type === "pointercancel") editor.points = [];
-      editor.points = sampleDrawing(editor.points);
-      if (editor.points.length >= 2) {
-        editor.reviewing = true;
-        editor.review.classList.remove("hidden");
-        editor.controls.classList.add("is-reviewing");
-        editor.drawLabel.textContent = "REVIEW DRAWING";
-        editor.map.dragPan.enable();
-        editor.map.getCanvas().classList.remove("free-draw-active");
-      }
-      updateDrawPreview(editor);
-    }
+    handleMapDrawingPointer(editor, canvas, event);
     if (event.pointerType === "touch") editor.activeTouchPointers.delete(event.pointerId);
     clearMapLongPress(editor);
   };
   canvas.addEventListener("pointerup", endPointer, true);
   canvas.addEventListener("pointercancel", endPointer, true);
+  canvas.addEventListener("lostpointercapture", endPointer, true);
 }
 
 function propertyFlag(value) {
@@ -3782,8 +3881,29 @@ async function deleteMapItem(kind, eventId, button, popup) {
   }
 }
 
+function updateOperatorNavigationTarget(locations) {
+  const navigation = waypointNavigation;
+  const latest = latestOperatorMapTarget(locations, navigation.id);
+  if (!latest) return;
+  const moved = distanceMeters(navigation.target, latest.target) >= 25;
+  navigation.target = latest.target;
+  navigation.label = latest.label;
+  $("waypointNavigationLabel").textContent = latest.label;
+  if (moved) {
+    navigation.shareDirty = true;
+    navigation.shareGeneration = (navigation.shareGeneration || 0) + 1;
+    if (navigation.mode === "route") {
+      navigation.routeCoordinates = null;
+      navigation.routeOrigin = null;
+      navigation.routeError = "";
+      navigation.centered = false;
+    }
+  }
+}
+
 function renderWaypointNavigationLine() {
-  const source = fieldMap?.getSource("field-navigation");
+  const map = commandDisplay() ? operationalMap : fieldMap;
+  const source = map?.getSource("field-navigation");
   if (!source) return;
   const calculated = waypointNavigation?.mode === "route"
     && Array.isArray(waypointNavigation.routeCoordinates)
@@ -3803,11 +3923,12 @@ function renderWaypointNavigationLine() {
 }
 
 function fitCalculatedRoute(coordinates, maxZoom = 17) {
-  if (!fieldMap || !coordinates?.length || waypointNavigation?.centered) return;
+  const map = commandDisplay() ? operationalMap : fieldMap;
+  if (!map || movingMapPoint(map) || operatorFocusByMap.get(map)?.following || !coordinates?.length || waypointNavigation?.centered) return;
   const points = [...coordinates, ...(waypointNavigation?.remainingWaypoints || []).map(stop => stop.target)];
   const lons = points.map((point) => point[0]);
   const lats = points.map((point) => point[1]);
-  fieldMap.fitBounds(
+  map.fitBounds(
     [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
     {padding: 80, maxZoom, duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 500},
   );
@@ -4010,7 +4131,7 @@ function updateWaypointNavigation(position) {
       )) {
     void requestCalculatedRoute(currentPoint);
   }
-  if (waypointNavigation.mode !== "route" && !waypointNavigation.centered && fieldMap) {
+  if (waypointNavigation.mode !== "route" && !waypointNavigation.centered) {
     fitCalculatedRoute([currentPoint, waypointNavigation.target], 16);
   }
   renderNavigationSharing();
@@ -4024,9 +4145,20 @@ function updateWaypointNavigation(position) {
   }
 }
 
+function navigateToTaxi(feature) {
+  const [lon, lat] = feature.geometry.coordinates;
+  if (role === "field") {
+    startNavigation({id: "taxi", label: "Taxi’s reported position"}, [lon, lat], null, "taxi", "route", null, "walking");
+    return;
+  }
+  const query = new URLSearchParams({api: "1", destination: `${lat},${lon}`, travelmode: "walking"});
+  window.open(`https://www.google.com/maps/dir/?${query}`, "_blank", "noopener,noreferrer");
+}
+
 function startNavigation(properties, target, popup, targetKind, mode, sharedPlan = null, routeProfile = "driving", waypoints = []) {
   if (nativeLocation ? !nativeLocation.hasLocationPermission() : !navigator.geolocation) return toast("Location permission is needed for navigation", true);
   stopWaypointNavigation(false);
+  if (commandDisplay()) $("map").append($("waypointNavigation"));
   waypointNavigation = {
     id: String(targetKind === "operator" ? properties.senderHash : properties.id),
     label: String(targetKind === "operator"
@@ -4144,6 +4276,7 @@ async function publishNavigation(navigation) {
   let succeeded = false;
   try {
     const payload = navigationSharePayload(navigation, distanceMeters);
+    if (navigation.targetKind === "taxi") payload.target_kind = "waypoint";
     navigation.sharePending = true;
     renderNavigationSharing();
     await sharedNavigation.write("PUT", payload);
@@ -4201,6 +4334,7 @@ function synchronizeSharedNavigation(plans) {
 }
 
 function showMapFeaturePopup(map, Popup, feature, lngLat) {
+  if (movingMapPoint(map)) return;
   mapFeaturePopups.get(map)?.remove();
   const properties = feature.properties || {};
   if (String(properties.kind).startsWith("shared-navigation-")) {
@@ -4219,8 +4353,9 @@ function showMapFeaturePopup(map, Popup, feature, lngLat) {
       ? `${String(properties.markerType || kind).toUpperCase()} · LOCAL · QUEUED`
     : `${String(properties.markerType || kind).toUpperCase()} · SIGNED SOURCE`;
   content.append(title, meta);
+  let position;
   if (kind === "operator") {
-    const position = document.createElement("p");
+    position = document.createElement("p");
     position.textContent = positionUpdateLabel(properties.observedAt);
     content.append(position);
   }
@@ -4263,7 +4398,7 @@ function showMapFeaturePopup(map, Popup, feature, lngLat) {
   }
   const pixel = map.project(lngLat);
   const below = pixel.y < map.getCanvas().clientHeight / 2;
-  const scrollable = isMapReport || properties.markerType === "waypoint";
+  const scrollable = isMapReport || kind === "operator" || properties.markerType === "waypoint";
   if (scrollable) {
     content.style.maxHeight = `${Math.max(120, (below ? map.getCanvas().clientHeight - pixel.y : pixel.y) - 48)}px`;
     content.style.overflowY = "auto";
@@ -4273,15 +4408,6 @@ function showMapFeaturePopup(map, Popup, feature, lngLat) {
   popup.once("close", () => {
     if (mapFeaturePopups.get(map) === popup) mapFeaturePopups.delete(map);
   });
-  const sharedPlan = kind === "operator" ? sharedNavigation.planFor(properties.senderHash) : null;
-  if (sharedPlan) {
-    const viewRoute = document.createElement("button");
-    viewRoute.type = "button";
-    viewRoute.className = "secondary map-navigation-choice";
-    viewRoute.textContent = `ROUTE → ${sharedPlan.label}`;
-    viewRoute.addEventListener("click", () => { popup.remove(); sharedNavigation.focus(sharedPlan); });
-    content.append(viewRoute);
-  }
   const capabilities = mapTargetCapabilities({
     role,
     kind,
@@ -4304,7 +4430,7 @@ function showMapFeaturePopup(map, Popup, feature, lngLat) {
       note.textContent = `Continues to ${sequence[1].label} on arrival.`;
       actions.append(note);
     }
-    const navigate = (mode, profile) => startNavigation(properties, feature.geometry.coordinates, popup, capabilities.targetKind,
+    const navigate = (mode, profile) => startNavigation(properties, operatorFocusByMap.get(map)?.target || feature.geometry.coordinates, popup, capabilities.targetKind,
       mode, null, profile, sequence);
     const straight = document.createElement("button");
     straight.type = "button";
@@ -4336,6 +4462,47 @@ function showMapFeaturePopup(map, Popup, feature, lngLat) {
     }
     content.append(actions);
   }
+  if (capabilities.follow) {
+    const follow = document.createElement("button");
+    follow.type = "button";
+    follow.className = "secondary";
+    follow.textContent = "Follow";
+    content.append(follow);
+    operatorFocusByMap.set(map, createOperatorMapFocus(map, popup, follow, position, properties.senderHash, feature.geometry.coordinates));
+    popup.once("close", () => operatorFocusByMap.delete(map));
+  }
+  if (kind === "marker" && propertyFlag(properties.movable) && propertyFlag(properties.removable)) {
+    const move = document.createElement("button");
+    move.type = "button";
+    move.className = "map-move-action";
+    move.textContent = "Move point";
+    move.onclick = () => {
+      popup.remove();
+      const destination = fieldTeamDestination;
+      startPointMove(map, feature.geometry.coordinates, properties.label || "point", async position => {
+        if (role === "field" && fieldTeamDestination !== destination) throw new Error("The active team changed");
+        const response = await fetch(`/api/map/markers/${encodeURIComponent(properties.id)}/position`, {
+          method: "PUT", headers: {"content-type": "application/json"},
+          body: JSON.stringify({...position, previous: properties.moveId || ""}),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Could not move point");
+        if (role === "field" && fieldTeamDestination === destination) {
+          fieldEvents = fieldEvents.map(event => event.id === properties.id
+            ? {...event, ...position, position_view: data.position_view || {revision: data.event.move_revision, update_id: data.event.id,
+              updated_at: data.event.created_at, ...position}} : event);
+          saveFieldEventCache(destination, fieldEvents);
+          if (commandDisplay()) renderJoinedCommand(fieldEvents);
+          else void renderFieldMap(fieldEvents, {preserveView: true});
+        }
+        showDelivery(data.delivery);
+        toast(data.delivery?.status === "queued" ? "Point moved locally · queued for team" : "Point moved");
+        if (role === "gateway") void refresh();
+        else void refreshFeed();
+      });
+    };
+    content.append(move);
+  }
   if (kind !== "operator" && propertyFlag(properties.removable)) {
     const remove = document.createElement("button");
     remove.type = "button";
@@ -4351,10 +4518,10 @@ function installMapFeatureInteractions(map, Popup, pointLayers, drawingLayer) {
   map.on("click", (event) => {
     if ((map === operationalMap && commandMapEditor?.drawMode) || (map === fieldMap && fieldMapEditor?.drawMode)) return;
     const radius = matchMedia("(pointer: coarse)").matches ? 18 : 10;
-    const feature = map.queryRenderedFeatures(
+    const feature = mapClickTarget(map.queryRenderedFeatures(
       [[event.point.x - radius, event.point.y - radius], [event.point.x + radius, event.point.y + radius]],
       {layers: interactiveLayers},
-    )[0];
+    ));
     if (!feature) return;
     const popupPosition = feature.geometry.type === "Point" ? feature.geometry.coordinates : event.lngLat;
     showMapFeaturePopup(map, Popup, feature, popupPosition);
@@ -4546,7 +4713,8 @@ function renderTeam(team) {
   if (intelTeamAccess !== access) {
     intelTeamAccess = access;
     void intelPacks.refresh({resetHostData: true});
-  }
+    mapFiles.accessChanged();
+  } else mapFiles.refreshIfOpen();
   updateCommsMode();
   if (teamOperational && (role === "gateway" || team.membership_status === "approved")) connectLiveVoice();
   else if (liveVoiceSocket) liveVoiceSocket.close(1000, "No active team");
@@ -5105,6 +5273,7 @@ async function refresh({pullFeed = true} = {}) {
       fieldQueuedEvents = Number(state.network.queued_events ?? fieldQueuedEvents ?? 0);
       const destination = state.team.destination || "";
       if (destination !== fieldTeamDestination) {
+        mapFeaturePopups.get(fieldMap)?.remove();
         if (activePrivatePeer) closePrivateChat();
         privateMessages = [];
         fieldTeamDestination = destination;
@@ -5485,7 +5654,8 @@ function cachedLocationPosition() {
   }
   const local = localMapPosition;
   if (Number.isFinite(local?.lat) && Number.isFinite(local?.lon) && Date.now() / 1000 - Number(local.created_at) <= 300) {
-    return {coords: {latitude: local.lat, longitude: local.lon, accuracy: local.accuracy, altitude: null}};
+    return {coords: {latitude: local.lat, longitude: local.lon, accuracy: local.accuracy, altitude: null},
+      timestamp: local.created_at * 1000};
   }
   // Android's last known fix lets Locate recenter immediately even when the
   // WebView's high-accuracy request has not produced its next callback yet.
@@ -5511,6 +5681,37 @@ function recenterKnownLocation() {
   localMapPositionHasCentered = true;
   updateLocalMapPosition(position);
   return recenterCurrentLocation(position);
+}
+
+function freshLocationPosition() {
+  if (!nativeLocation) {
+    if (!navigator.geolocation) return Promise.reject(new Error("Location is unavailable on this device."));
+    return new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(resolve, reject, {enableHighAccuracy: true, maximumAge: 10_000, timeout: 12_000});
+    });
+  }
+  if (nativeLocateRequest) return nativeLocateRequest.promise;
+  const id = ++nativeLocateId;
+  const timer = setTimeout(() => window.retiumAndroidFreshLocation(id, null), 14_000);
+  let complete;
+  const promise = new Promise((resolve, reject) => {
+    complete = position => {
+      clearTimeout(timer);
+      if (position) resolve(position);
+      else reject(new Error("No fresh location fix available."));
+    };
+  });
+  nativeLocateRequest = {id, complete, promise};
+  nativeLocation.requestFreshLocation(id);
+  return promise;
+}
+
+function locateInThreeD() {
+  if (nativeLocation && !nativeLocation.hasLocationPermission()) {
+    return Promise.reject(new Error("Location permission is needed to center the map."));
+  }
+  const cached = cachedLocationPosition();
+  return cached && Date.now() - cached.timestamp <= 10_000 ? Promise.resolve(cached) : freshLocationPosition();
 }
 
 function transmitPosition(button) {
@@ -5545,18 +5746,7 @@ function transmitPosition(button) {
     button.setAttribute("aria-label", "Share current position");
     toast(error.message, true);
   };
-  if (nativeLocation) {
-    const id = ++nativeLocateId;
-    const timer = setTimeout(() => window.retiumAndroidFreshLocation(id, null), 14_000);
-    nativeLocateRequest = {id, complete(position) {
-      clearTimeout(timer);
-      if (position) void onFix(position);
-      else onError(new Error("No fresh location fix available."));
-    }};
-    nativeLocation.requestFreshLocation(id);
-  } else {
-    navigator.geolocation.getCurrentPosition(onFix, onError, {enableHighAccuracy: true, maximumAge: 10_000, timeout: 12000});
-  }
+  void freshLocationPosition().then(onFix, onError);
 }
 $("mapSharePosition").addEventListener("click", (event) => transmitPosition(event.currentTarget));
 
@@ -5719,6 +5909,8 @@ function updateCommsMode() {
 
 $("commsOnlyToggle").addEventListener("click", () => {
   if (!nativeComms || pttStarting || pttRecorder || pttFinishing) return;
+  cancelPointMove(fieldMap);
+  closeThreeD();
   commsOnly = !commsOnly;
   commsSession++;
   nativeComms.setCommsOnly(commsOnly);
@@ -5729,6 +5921,7 @@ $("commsOnlyToggle").addEventListener("click", () => {
   }
   syncCompassMode();
   intelPacks.setPaused(commsOnly);
+  mapFiles.setPaused(commsOnly);
   updateCommsMode();
   if (commsOnly) startingFieldMap?.remove();
   if (fieldMap) {
@@ -5810,26 +6003,20 @@ window.retiumHardwarePttDown = beginHardwarePtt;
 window.retiumHardwarePttUp = endHardwarePtt;
 
 function releasePttStream() {
-  pttStream?.getTracks().forEach((track) => track.stop());
-  pttStream = null;
+  pttCapture?.close();
+  pttCapture = null;
 }
 
-async function openPttStream() {
-  const preferredConstraints = {
-    audio: {
-      channelCount: {ideal: 1},
-      echoCancellation: {ideal: true},
-      noiseSuppression: {ideal: true},
-      autoGainControl: {ideal: true},
-    },
-  };
+const voiceFocusToggle = $("voiceFocusToggle");
+const voiceFocusStatus = $("voiceFocusStatus");
+const voiceFocusDescription = voiceFocusStatus.textContent;
+try { voiceFocusToggle.checked = localStorage.getItem("retium.voiceFocus") !== "off"; } catch {}
+voiceFocusToggle.addEventListener("change", () => {
+  voiceFocusStatus.textContent = voiceFocusDescription;
   try {
-    return await navigator.mediaDevices.getUserMedia(preferredConstraints);
-  } catch (error) {
-    if (!["OverconstrainedError", "ConstraintNotSatisfiedError", "TypeError"].includes(error.name)) throw error;
-    return navigator.mediaDevices.getUserMedia({audio: true});
-  }
-}
+    localStorage.setItem("retium.voiceFocus", voiceFocusToggle.checked ? "on" : "off");
+  } catch {}
+});
 
 function microphoneErrorMessage(error) {
   if (error?.name === "NotAllowedError" || error?.name === "SecurityError") return "Microphone permission was denied";
@@ -5852,14 +6039,18 @@ async function startPtt(button, pointerId) {
   try {
     if (pointerId != null) button.setPointerCapture(pointerId);
     releasePttStream();
-    pttStream = await openPttStream();
+    if (voiceFocusStatus.textContent !== voiceFocusDescription) voiceFocusStatus.textContent = voiceFocusDescription;
+    pttCapture = await openPttCapture(voiceFocusToggle.checked, () => {
+      voiceFocusStatus.textContent = "Voice Focus unavailable. Using standard microphone processing.";
+    });
     if (!pttHoldActive) {
       releasePttStream();
       toast("Microphone ready · hold again to broadcast");
       return;
     }
     const preferred = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"].find((type) => MediaRecorder.isTypeSupported(type));
-    pttRecorder = preferred ? new MediaRecorder(pttStream, {mimeType: preferred, audioBitsPerSecond: 16000}) : new MediaRecorder(pttStream);
+    const stream = pttCapture.stream;
+    pttRecorder = preferred ? new MediaRecorder(stream, {mimeType: preferred, audioBitsPerSecond: 16000}) : new MediaRecorder(stream);
     pttChunks = [];
     pttMode = !pttPrivateRecipient && liveVoiceReady
       && liveVoiceSocket?.readyState === WebSocket.OPEN
@@ -6135,7 +6326,9 @@ document.addEventListener("pointerup", automaticallyArmIncomingAlerts, true);
 document.addEventListener("keydown", automaticallyArmIncomingAlerts, true);
 
 function setFieldPage(page) {
+  if (page !== "map") cancelPointMove(fieldMap);
   if (page !== "map") mapSearch.close();
+  if (page !== "map" && operatorFocusByMap.has(fieldMap)) mapFeaturePopups.get(fieldMap)?.remove();
   closeMapRadial(fieldMapEditor);
   if (page !== "map" && fieldMapEditor?.drawMode) stopMapDrawing(fieldMapEditor);
   $("fieldMapPage").classList.toggle("hidden", page !== "map");
@@ -6150,8 +6343,21 @@ function setFieldPage(page) {
   if (nativeLocation) syncLocalMapPosition(nativeLocationJoined);
 }
 
+const fieldBack = createFieldBack(document, setFieldPage, () => {
+  const editor = fieldMapEditor;
+  if (!editor || $("fieldMapPage").classList.contains("hidden")) return false;
+  const menus = [editor.menu, editor.contextMenu, editor.palette, editor.textComposer, editor.reportComposer, editor.locationInfo];
+  if (menus.some(element => element?.getClientRects().length)) {
+    closeMapRadial(editor);
+    return true;
+  }
+  if (!editor.drawMode) return false;
+  stopMapDrawing(editor);
+  return true;
+});
+if (window.RetiumAndroid) window.reticomAndroidBack = fieldBack.goBack;
 document.querySelectorAll("[data-field-page]").forEach((button) => {
-  button.addEventListener("click", () => setFieldPage(button.dataset.fieldPage));
+  button.addEventListener("click", () => fieldBack.visit(button.dataset.fieldPage));
 });
 
 $("fieldTasksModule").addEventListener("toggle", event => {
@@ -6969,10 +7175,11 @@ async function initializeWorkspace() {
     document.body.classList.add("all-teams-mode");
     $("roleLabel").textContent = "COMMAND";
     $("networkToggle").classList.add("hidden");
-    const {startAllTeamsView} = await import("./all-teams-view.js?v=20261130-2");
-    await startAllTeamsView({mapStyle: mapStyleDefinition, initialStyle: mapStyleMode, setStyle: toggleMapStyle, onMapReady: (map, Popup) => {
+    const {startAllTeamsView} = await import("./all-teams-view.js?v=20261202-14");
+    await startAllTeamsView({mapStyle: mapStyleDefinition, initialStyle: mapStyleMode, setStyle: toggleMapStyle, locate: locateInThreeD, places: intelPacks.places, onMapReady: (map, Popup) => {
       overviewMap = map;
       intelPacks.attachMap(map, {Popup});
+      mapFiles.attach(map, Popup);
     }});
     return;
   }

@@ -4,11 +4,11 @@ Each device transcribes PTT audio locally, including Command workspaces joined t
 
 ## Android
 
-The APK includes whisper.cpp v1.7.6 (commit a8d002cfd879315632a579e73f0148d06959de36), its ARM64 CPU library, and the multilingual Whisper base model (147,951,465 bytes). CMake verifies the source archive SHA-256; Gradle verifies the model SHA-256. The first transcription extracts the packaged model into private app storage. There is no model download at runtime. Model and engine licenses are included under assets/licenses.
+The APK includes whisper.cpp v1.7.6 (commit a8d002cfd879315632a579e73f0148d06959de36), its ARM64 CPU library, and the quantized multilingual Whisper Small model (190,085,487 bytes). CMake verifies the source archive SHA-256 and Gradle verifies the model SHA-256. The first transcription extracts the bundled model into private app storage. Model and engine licenses are included under `assets/licenses`.
 
-Android MediaExtractor and MediaCodec decode the recorded WebM, Ogg or MP4 into PCM, mix channels to mono and resample to 16 kHz before native recognition. Inference uses up to four CPU threads and releases the model context after each clip. The default language is English, consistent with desktop; RETIUM_TRANSCRIPTION_LANGUAGE=auto enables detection.
+Android MediaExtractor and MediaCodec decode WebM, Ogg or MP4 into PCM. The app mixes the channels to mono and uses an anti-aliasing filter when resampling to 16 kHz. Whisper detects the language, uses a search width of three and releases the model context after each clip. Inference uses up to four CPU threads. Tap an older clip to transcribe it with the updated model.
 
-Build through build-android.ps1. The build installs pinned NDK 27.0.12077973 and CMake 3.22.1. Native sources: https://github.com/ggml-org/whisper.cpp/tree/v1.7.6 . Model: https://huggingface.co/ggerganov/whisper.cpp .
+Build with `android/build-apk.sh`. The build installs pinned NDK 27.0.12077973 and CMake 3.22.1. [Native source](https://github.com/ggml-org/whisper.cpp/tree/v1.7.6) · [Bundled model](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin)
 
 ## Command
 

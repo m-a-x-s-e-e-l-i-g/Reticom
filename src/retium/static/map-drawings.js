@@ -71,20 +71,24 @@ export function drawingFeatures(event, properties = {}, geometry = null) {
 }
 
 export function installDrawingPatterns(map) {
-  for (const [key, color] of Object.entries(DRAWING_COLORS)) {
+  for (const key of Object.keys(DRAWING_COLORS)) {
     for (const style of ["lines", "crosses"]) {
       const id = `drawing-${key}-${style}`;
       if (map.hasImage(id)) continue;
-      const size = 24, data = new Uint8Array(size * size * 4);
-      const rgb = [1, 3, 5].map(start => parseInt(color.slice(start, start + 2), 16));
-      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-        const mark = style === "lines" ? (x + y) % 12 < 2
-          : Math.abs(x - 12) <= 4 && Math.abs(y - 12) <= 4 && (Math.abs(x - y) < 2 || Math.abs(x + y - 24) < 2);
-        data.set([...rgb, mark ? 180 : 0], (y * size + x) * 4);
-      }
-      map.addImage(id, {width: size, height: size, data});
+      map.addImage(id, drawingPattern(DRAWING_COLORS[key], style));
     }
   }
+}
+
+export function drawingPattern(color, style) {
+  const size = 24, data = new Uint8Array(size * size * 4);
+  const rgb = [1, 3, 5].map(start => parseInt(color.slice(start, start + 2), 16));
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const mark = style === "lines" ? (x + y) % 12 < 2
+      : Math.abs(x - 12) <= 4 && Math.abs(y - 12) <= 4 && (Math.abs(x - y) < 2 || Math.abs(x + y - 24) < 2);
+    data.set([...rgb, mark ? 180 : 0], (y * size + x) * 4);
+  }
+  return {width: size, height: size, data};
 }
 
 export function addDrawingDecorationLayers(map, source, prefix = source) {

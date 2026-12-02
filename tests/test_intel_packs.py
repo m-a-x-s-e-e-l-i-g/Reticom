@@ -284,6 +284,49 @@ def test_only_the_local_host_can_change_provider_sharing(tmp_path):
         assert host.patch(url + "/settings", json=update).json()["settings"]["share_provider_access"] is False
 
 
+def test_google_tiles_use_only_the_tiles_key_on_local_request(tmp_path, monkeypatch):
+    from retium import intel_packs
+    from retium.server import local_membership_request
+
+    calls = []
+    def host_access(host, name, data):
+        calls.append((name, data))
+        return {"google_3d_tiles_key": "shared-browser-key"}
+    monkeypatch.setattr(intel_packs, "request_host_intel", host_access)
+    app = FastAPI()
+    router = intel_router(tmp_path, intel_host=lambda req: object(), local_request=local_membership_request)
+    app.include_router(router)
+    endpoint = "/api/intel-packs/google-3d/access"
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        assert client.get("/api/intel-packs").status_code == 200 and not calls
+        assert client.post(endpoint, headers={"Origin": "https://example.com"}).status_code == 403
+        assert not calls
+        assert client.post(endpoint).json() == {"key": "shared-browser-key"}
+        assert calls == [("google-3d", {})]
+        assert not router.store.google_tiles_key()
+        saved = client.patch("/api/intel-packs/settings", json={"credentials": {
+            "google_3d_tiles_key": "own-browser-key", "firms_key": "private-server-key"}})
+        assert saved.status_code == 200 and "own-browser-key" not in saved.text
+        access = client.post(endpoint)
+        assert access.json() == {"key": "own-browser-key"} and access.headers["cache-control"] == "no-store"
+        assert client.post(endpoint, params={"check": True}).json() == {"configured": True}
+        assert len(calls) == 1
+        router.store.update({"share_provider_access": False})
+        assert router.store.google_tiles_key(shared=True) == ""
+        assert router.store.google_tiles_key() == "own-browser-key"
+
+
+def test_google_tiles_status_hides_the_key_and_requires_local_access(tmp_path):
+    from retium.server import local_membership_request
+
+    app = FastAPI()
+    app.include_router(intel_router(tmp_path, local_request=local_membership_request))
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        url = "/api/intel-packs/google-3d/access?check=true"
+        assert client.post(url).json() == {"configured": False}
+        assert client.post(url, headers={"Origin": "https://example.com"}).status_code == 403
+
+
 def test_gdacs_filter_defaults_are_backward_compatible_and_persist(tmp_path):
     directory = tmp_path / "intel-packs"
     directory.mkdir()

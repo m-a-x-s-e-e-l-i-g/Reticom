@@ -66,6 +66,35 @@ def test_local_transcription_rejects_invalid_clip_ids(tmp_path):
     transcriber.close()
 
 
+def test_android_transcription_detects_language_and_replaces_base_model_cache(tmp_path, monkeypatch):
+    import sys
+
+    request_languages = []
+
+    def native_transcript(path, language):
+        request_languages.append(language)
+        return ["Verzamel bij de ingang.", "nl"]
+
+    monkeypatch.setenv("RETICOM_ANDROID", "1")
+    monkeypatch.delenv("RETIUM_TRANSCRIPTION_LANGUAGE", raising=False)
+    monkeypatch.setitem(sys.modules, "java", SimpleNamespace(jclass=lambda _: SimpleNamespace(transcribe=native_transcript)))
+    clip = "00112233-4455-6677-8899-aabbccddeeff"
+    previous = LocalTranscriber(tmp_path, model_name="base", language="en", model_factory=lambda *a, **k: FakeModel())
+    previous.transcribe(clip, b"audio", "audio/webm")
+    previous.close()
+
+    transcriber = LocalTranscriber(tmp_path)
+    try:
+        assert transcriber.cached(clip) is None
+        result = transcriber.transcribe(clip, b"audio", "audio/webm")
+        assert result["text"] == "Verzamel bij de ingang."
+        assert result["language"] == "nl"
+        assert result["model"] == "small-q5_1"
+        assert request_languages == ["auto"]
+    finally:
+        transcriber.close()
+
+
 def test_local_transcription_cache_can_be_deleted(tmp_path):
     model = FakeModel()
     transcriber = LocalTranscriber(

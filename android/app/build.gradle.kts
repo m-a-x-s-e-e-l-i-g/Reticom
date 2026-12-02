@@ -1,6 +1,8 @@
 import java.io.File
 import java.security.MessageDigest
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 plugins {
     id("com.android.application")
@@ -17,13 +19,14 @@ val unpackValhalla by tasks.registering(Sync::class) {
 tasks.named("preBuild") { dependsOn(unpackValhalla) }
 
 // Build-time download only: recognition works offline after installation.
-val whisperAssets = layout.buildDirectory.dir("generated/whisperAssets")
+val whisperAssets = layout.buildDirectory.dir("generated/whisperSmallAssets")
+val whisperModelCache = layout.buildDirectory.file("whisper-models/ggml-small-q5_1.bin")
 val prepareWhisperModel by tasks.registering {
-    val model = whisperAssets.map { it.file("whisper/ggml-base.bin") }
+    val model = whisperAssets.map { it.file("whisper/ggml-small-q5_1.bin") }
     outputs.file(model)
     doLast {
         val output = model.get().asFile
-        val expected = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
+        val expected = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"
         fun digest(file: File): String {
             val hash = MessageDigest.getInstance("SHA-256")
             file.inputStream().use { stream ->
@@ -33,13 +36,20 @@ val prepareWhisperModel by tasks.registering {
             return hash.digest().joinToString("") { "%02x".format(it) }
         }
         if (!output.isFile || digest(output) != expected) {
-            output.parentFile.mkdirs()
-            val staging = File(output.parentFile, "model.download")
-            URI("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin").toURL().openStream().use { input ->
-                staging.outputStream().use { input.copyTo(it) }
+            val cached = whisperModelCache.get().asFile
+            if (!cached.isFile || digest(cached) != expected) {
+                cached.parentFile.mkdirs()
+                val staging = File(cached.parentFile, "model.download")
+                val connection = URI("https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin").toURL().openConnection().apply {
+                    connectTimeout = 30_000
+                    readTimeout = 30_000
+                }
+                connection.getInputStream().use { input -> staging.outputStream().use { input.copyTo(it) } }
+                check(digest(staging) == expected) { "Whisper model checksum mismatch" }
+                Files.move(staging.toPath(), cached.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
-            check(digest(staging) == expected) { "Whisper model checksum mismatch" }
-            check(staging.renameTo(output)) { "Cannot store verified Whisper model" }
+            output.parentFile.mkdirs()
+            cached.copyTo(output, overwrite = true)
         }
     }
 }

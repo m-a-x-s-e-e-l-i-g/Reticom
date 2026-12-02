@@ -1,3 +1,5 @@
+import {markerImageName} from "./marker-symbols.js";
+
 export const TACTICAL_MARKERS = [
   {type: "note", label: "Note", symbol: "N", color: "#8cabc0", group: "Notes / unknown"},
   {type: "other", label: "Other / unknown", symbol: "?", color: "#b8a16d", group: "Notes / unknown"},
@@ -6,7 +8,7 @@ export const TACTICAL_MARKERS = [
   {type: "objective", label: "Objective", symbol: "OBJ", color: "#c79558", group: "Operations"},
   {type: "assembly-point", label: "Assembly point", symbol: "AP", color: "#718d80", group: "Operations"},
   {type: "casualty", label: "Casualty", symbol: "MED", color: "#d5d1bd", group: "Medical"},
-  {type: "medevac", label: "MEDEVAC", symbol: "EVAC", color: "#d5d1bd", group: "Medical"},
+  {type: "medevac", label: "Medical evacuation request", symbol: "EVAC", color: "#d5d1bd", group: "Medical"},
   {type: "evac-point", label: "Evac point", symbol: "EVAC", color: "#d5d1bd", group: "Medical"},
   {type: "medical-point", label: "Medical point", symbol: "MED", color: "#d5d1bd", group: "Medical"},
 
@@ -16,9 +18,9 @@ export const TACTICAL_MARKERS = [
   {type: "search-area", label: "Search area", symbol: "SAR", color: "#a79669", group: "Control"},
   {type: "hold-line", label: "Hold line", symbol: "HOLD", color: "#a79669", group: "Control"},
 
-  {type: "contact", label: "Contact", symbol: "ENY", color: "#c46855", group: "Threat / hazard"},
+  {type: "contact", label: "Unknown contact", symbol: "?", color: "#efcd6d", group: "Threat / hazard"},
   {type: "possible-movement", label: "Possible movement", symbol: "?", color: "#c79558", group: "Threat / hazard"},
-  {type: "drone-spotted", label: "Drone spotted", symbol: "UAV", color: "#c46855", group: "Threat / hazard"},
+  {type: "drone-spotted", label: "Drone spotted", symbol: "UAV", color: "#98abb5", group: "Threat / hazard"},
   {type: "fire-smoke", label: "Fire / smoke", symbol: "FIRE", color: "#c46855", group: "Threat / hazard"},
   {type: "flooding", label: "Flooding", symbol: "FLD", color: "#668995", group: "Threat / hazard"},
   {type: "electrical-hazard", label: "Electrical hazard", symbol: "ELEC", color: "#c79558", group: "Threat / hazard"},
@@ -64,7 +66,9 @@ export function tacticalMarkerGroups() {
 export function reportProperties(event) {
   if (event.type !== "marker.created" || ["waypoint", "text"].includes(event.marker_type)) return {};
   const legacyCleared = (event.report_view?.status || event.report_status) === "cleared";
+  const markerImage = legacyCleared ? "" : markerImageName(event.marker_type);
   return {isMapReport: true, reportDescription: event.description || "", reportUrgent: event.urgent === true && !legacyCleared,
     reportedAt: event.created_at,
+    ...(markerImage ? {markerImage} : {}),
     ...(legacyCleared ? {markerColor: "#59615c", symbol: "✓", label: `${event.label} · cleared`} : {})};
 }

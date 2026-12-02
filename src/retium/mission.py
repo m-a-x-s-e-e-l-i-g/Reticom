@@ -181,7 +181,7 @@ class MissionInbox:
                 keep = snapshot_ids | set(stage["protected"])
                 # A snapshot opened before a removal was accepted can still contain the item.
                 for row in self.store._connection.execute(
-                    "SELECT event_id,payload_json FROM events WHERE event_type IN ('marker.deleted','drawing.deleted')"
+                    "SELECT event_id,payload_json FROM events WHERE event_type IN ('marker.deleted','drawing.deleted','marker.moved')"
                 ):
                     event = json.loads(row["payload_json"])
                     if (event.get("marker_id") or event.get("drawing_id")) in snapshot_ids:
@@ -197,9 +197,15 @@ class MissionInbox:
                 # work or local events arriving while a snapshot is downloading.
                 rows = self.store._connection.execute("SELECT event_id FROM events WHERE rowid<=? AND delivery_status='verified'", (stage["watermark"],)).fetchall()
                 self.store._connection.executemany("DELETE FROM events WHERE event_id=?", [(r[0],) for r in rows if r[0] not in keep])
+                from .store import apply_marker_position
+                cached_positions = dict(self.store._connection.execute(
+                    "SELECT event_id,json_extract(payload_json,'$.position_view') FROM events "
+                    "WHERE event_type='marker.created' AND json_type(payload_json,'$.position_view')='object'"))
                 for event in events:
                     network = event["network"]
                     clean = {k: v for k, v in event.items() if k != "network"}
+                    if previous := cached_positions.get(event["id"]):
+                        apply_marker_position(clean, json.loads(previous))
                     self.store._connection.execute("""INSERT INTO events
                         (event_id,event_type,callsign,sender_hash,created_at,received_at,payload_json,interface_name,delivery_status)
                         VALUES(?,?,?,?,?,?,?,?,'verified') ON CONFLICT(event_id) DO UPDATE SET

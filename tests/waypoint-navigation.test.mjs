@@ -11,11 +11,12 @@ const controller = app.slice(app.indexOf("function renderWaypointNavigationLine(
 const sequence = Array.from({length: 6}, (_, i) => ({id: String(i + 1), label: `Waypoint ${i + 1}`, target: [14.5 + i * .005, 35.9]}));
 const position = ([longitude, latitude], accuracy = 5) => ({coords: {longitude, latitude, accuracy}});
 
-test("waypoint navigation follows each numbered stop and requests fresh route legs as it progresses", async () => {
+test("navigation advances through Field waypoints and renders operator routes on Command's map", async () => {
   const nodes = new Map(), requests = [], arrivals = [], sharedTargets = [], driving = [], sharingWrites = [];
   let rendered;
   const context = createContext({
-    waypointNavigation: null, waypointNavigationWatchId: null, nativeLocation: null, commsOnly: false,
+    movingMapPoint: () => false, waypointNavigation: null, waypointNavigationWatchId: null, nativeLocation: null, commsOnly: false,
+    commandDisplay: () => false, operatorFocusByMap: new WeakMap(),
     intelPacks: {setDrivingRoads: enabled => driving.push(enabled)},
     WAYPOINT_ARRIVAL_RADIUS_METERS: 35, WAYPOINT_MAX_ARRIVAL_ACCURACY_METERS: 75,
     navigator: {geolocation: {watchPosition() {}, clearWatch() {}}},
@@ -113,4 +114,27 @@ test("waypoint navigation follows each numbered stop and requests fresh route le
   context.stopWaypointNavigation();
   assert.equal(driving.at(-1), false);
   assert.deepEqual(sharingWrites.slice(previousWrites), ["DELETE"]);
+
+  const commandBar = [], commandPaths = [];
+  context.commandDisplay = () => true;
+  nodes.set("map", {append: node => commandBar.push(node)});
+  context.operationalMap = {getSource: () => ({setData: data => commandPaths.push(data)}), fitBounds() {}};
+  const operator = {senderHash: "valya", callsign: "VALYA"};
+  const start = [14.48, 35.9];
+  for (const [mode, profile] of [["direct"], ["route", "walking"], ["route", "driving"]]) {
+    context.startNavigation(operator, last.target, null, "operator", mode, null, profile);
+    assert.equal(commandBar.at(-1), nodes.get("waypointNavigation"));
+    context.updateWaypointNavigation(position(start));
+    if (mode === "route") {
+      const request = requests.at(-1);
+      assert.equal(request.profile, profile);
+      assert.deepEqual([...request.target], last.target);
+      request.resolve();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    const path = commandPaths.at(-1).features[0];
+    assert.equal(path.properties.mode, mode);
+    assert.deepEqual([...path.geometry.coordinates.at(-1)], last.target);
+  }
+  context.stopWaypointNavigation();
 });

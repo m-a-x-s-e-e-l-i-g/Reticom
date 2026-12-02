@@ -50,6 +50,15 @@
 .layer-warning:not(:empty) { display: block; color: var(--caution); padding: 0 4px 6px; }
 .layer-warning:empty { display: none; }
 .layer-source-link { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; margin: 0; padding: 0 4px; border: 0; background: transparent; color: var(--text-muted); text-align: left; font: 500 .875rem var(--font-body); }
+.map-file-library { border-bottom: 1px solid var(--line); }
+.map-file-library > summary { width: auto; }
+.map-file-library [data-file-manage] { display: grid; gap: 5px; font-size: .75rem; }
+.map-file-library input[type="file"] { width: 100%; font-size: .8125rem; }
+.map-file-library [data-file-status] { display: block; color: var(--text-muted); overflow-wrap: anywhere; }
+.map-file-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-height: 44px; }
+.map-file-row label { display: flex; gap: 9px; align-items: center; min-width: 0; overflow-wrap: anywhere; font-size: .8125rem; }
+.map-file-row input { flex: 0 0 auto; margin: 0; }
+.map-file-library button { width: auto; margin: 0; }
 .field-layer-sheet.intel-packs-panel {
   inset: auto 0 0; width: 100%; height: 55dvh; max-height: calc(100dvh - env(safe-area-inset-top));
   padding-bottom: max(var(--space-md), env(safe-area-inset-bottom)); border-radius: var(--radius-panel) var(--radius-panel) 0 0;
@@ -126,7 +135,7 @@
 .intel-feature-popup .intel-feature-caution { color: var(--text-muted); font-size: .6875rem; }
 .intel-feature-popup a { color: var(--signal-strong); font-size: .6875rem; line-height: 1.5; }
 .intel-traffic-drawer { position: absolute; z-index: 3; inset-inline: 8px; bottom: 26px; width: min(500px, calc(100% - 16px)); margin-inline: auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-xs); padding: var(--space-xs) var(--space-xs) var(--space-2xs) var(--space-sm); border: 1px solid var(--line-strong); border-radius: var(--radius-panel); background: var(--surface); box-shadow: var(--shadow-panel); }
-.intel-traffic-drawer[hidden] { display: none; }
+.intel-traffic-drawer[hidden], .intel-traffic-drawer-actions button[hidden] { display: none; }
 .command-canvas .intel-traffic-drawer { bottom: max(72px, calc(56px + env(safe-area-inset-bottom))); }
 .field-map-page .intel-traffic-drawer { bottom: var(--field-map-drawer-offset, 138px); }
 .intel-traffic-drawer-actions { display: flex; align-items: center; gap: 2px; }

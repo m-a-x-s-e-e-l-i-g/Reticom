@@ -26,6 +26,7 @@ from .command_snapshot import read_team_snapshot
 from .offline_maps import OfflineMapStore
 from .offline_routing import offline_routing_router
 from .intel_packs import intel_router
+from .map_files import MapFileLibrary, map_file_router
 
 
 class CommandTeams:
@@ -75,6 +76,7 @@ class CommandTeams:
         app = self.factory(role, self.config_dir, self.directory(team_id))
         if role == "gateway":
             app.state.host_intel = self.host_intel
+            app.state.host_map_files = self.host_map_files
         context = app.router.lifespan_context(app)
         await context.__aenter__()
         self.apps[team_id] = app
@@ -246,7 +248,9 @@ def create_command_app(config_dir: Path, data_dir: Path, factory: Callable, loca
     public_intel = intel_router(data_dir, intel_host=intel_host, local_request=local_membership_request,
                                 can_manage_sharing=can_manage_sharing)
     teams.host_intel = public_intel.store
+    teams.host_map_files = MapFileLibrary(data_dir)
     app.include_router(public_intel)
+    app.include_router(map_file_router(teams.host_map_files, intel_host, local_membership_request, can_manage_sharing))
     from .landmarks import landmark_router
     app.include_router(landmark_router())
     offline_routes = offline_routing_router(data_dir)

@@ -118,3 +118,47 @@ def test_quick_successive_updates_follow_revision_not_uuid_order(tmp_path):
         update["created_at"] = event["created_at"]
         store.insert(update, "owner")
     assert store.recent()[0]["report_view"]["status"] == "cleared"
+
+def test_signed_move_keeps_marker_identity_and_delete_wins(tmp_path):
+    store = EventStore(tmp_path / "move.sqlite")
+    owner, admin = RNS.Identity(), RNS.Identity()
+    marker = report(marker_type="waypoint", label="Waypoint 5")
+    store.insert(marker, owner.hash.hex())
+    gateway = receiver_for(store)
+    approve_test_members(gateway, tmp_path, owner, admin)
+
+    def send(identity, event):
+        envelope = sign_event(event, identity, packet_limit=False)
+        return json.loads(gateway._event_request("/event", {"envelope": envelope}, b"req", b"link", identity, 0))
+
+    def move(n):
+        return new_event("marker.moved", "Field", marker_id=marker["id"], lat=50 + n / 10, lon=4.2, move_revision=n)
+
+    first, second = move(1), move(2)
+    assert "error" in send(admin, second)
+    assert send(owner, first)["accepted"]
+    gateway.everyone_admin = True
+    assert send(admin, second)["accepted"]
+    assert send(owner, first)["accepted"]
+    [current] = store.mission_events()
+    assert (current["id"], current["label"], current["lat"], current["lon"]) == (marker["id"], "Waypoint 5", 50.2, 4.2)
+    assert current["position_view"]["trail"] == [[4, 51], [4.2, 50.1]]
+    assert current["network"]["sender_hash"] == owner.hash.hex()
+    assert store.map_event(marker["id"], "marker.created")["lat"] == marker["lat"]
+    assert send(owner, new_event("marker.deleted", "Field", marker_id=marker["id"]))["accepted"]
+    assert "error" in send(owner, move(3))
+    assert store.mission_events() == []
+
+def test_marker_trail_uses_winning_revisions_and_limits_sync_size(tmp_path):
+    store = EventStore(tmp_path / "trail.sqlite")
+    marker = report(marker_type="waypoint")
+    store.insert(marker, "author")
+    for revision in range(70, 0, -1):
+        move = new_event("marker.moved", "Field", marker_id=marker["id"], lat=revision, lon=4, move_revision=revision)
+        store.insert(move, "author")
+        if revision == 50:
+            store.insert({**move, "id": "stale", "created_at": move["created_at"] - 1, "lon": 2}, "author")
+            store.insert({**move, "id": "unapproved", "move_revision": 1000}, "other")
+    current = store.movable_marker(marker["id"])
+    assert current["position_view"]["trail"] == [[4, n] for n in range(6, 70)]
+    assert current["lat"] == 70

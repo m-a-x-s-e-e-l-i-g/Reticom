@@ -48,22 +48,17 @@ test("Field and Command expose Tactical and keep Draw focused", () => {
   }
 });
 
-test("desktop context menus expose the shared Tactical palette", () => {
-  const menus = [
-    between('id="commandMapContextMenu"', 'id="commandMapMarkerPalette"'),
-    between('id="mapContextMenu"', 'id="mapMarkerPalette"'),
-  ];
-
-  for (const menu of menus) {
-    assert.match(menu, /data-map-marker-palette/);
-    assert.match(menu, /data-map-location-info[^>]*role="menuitem"[^>]*>/);
-    assert.match(menu, /REPORT/);
-    assert.doesNotMatch(menu, /data-quick-marker="(?:warning|observation|obstacle)"/);
-    assert.match(menu, /data-quick-marker="note"/);
-    assert.equal((menu.match(/data-map-draw="area"/g) || []).length, 1);
-    assert.doesNotMatch(menu, /map-context-symbols/);
-    assert.doesNotMatch(menu, /data-quick-marker="(?:car|tank|helicopter|airplane)"/);
-  }
+test("desktop context menus share compact map actions and a drawing submenu", () => {
+  const menu = between('id="mapContextMenuActions"', "</template>");
+  const [primary, draw] = menu.split('data-context-panel="draw"');
+  for (const action of ["data-map-location-info", "data-command-position", 'data-quick-marker="waypoint"',
+    'data-quick-marker="note"', "data-map-marker-palette", 'data-context-page="draw"']) assert.ok(primary.includes(action));
+  assert.doesNotMatch(primary, /data-map-draw=|data-map-text|data-quick-marker="(?:casualty|road-blocked)"/);
+  assert.match(draw, /^[^>]*hidden/);
+  for (const action of ['data-context-page="primary"', 'data-map-draw="trace"', 'data-map-draw="arrow"',
+    'data-map-draw="area"', "data-map-text"]) assert.ok(draw.includes(action));
+  assert.match(app, /editor\.contextMenu\.append\(\$\("mapContextMenuActions"\)\.content\.cloneNode\(true\)\)/);
+  assert.match(app, /scope !== "command"\) editor\.contextMenu\.querySelector\("\[data-command-position\]"\)\.remove/);
 });
 
 test("location info formats the clicked point for GPS, MGRS and Google Maps", () => {

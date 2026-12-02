@@ -23,6 +23,7 @@ Mapy's official outdoor map/routing API is an alternative for a future configure
 | Road closures & disruptions | NDW Netherlands incidents and NCDOT North Carolina work zones; supplied road segments and points | No key; off by default; partial geographic coverage | 2 minutes NL / 5 minutes NC |
 | Satellite heat detections | NASA FIRMS VIIRS NOAA-20 NRT observations, latest 3 days by default | Free FIRMS MAP_KEY on the host or device, zoom 4+ | 24 hours |
 | Live aircraft | Reported aircraft positions, direction, altitude and type filters | No key; regional views, zoom 7+ | About 10 seconds; memory only |
+| Gliders & drones | Open Glider Network positions and altitude where reported | No key. Open the sublayer under Live aircraft. | Positions expire two minutes after the last report |
 | Live boats & ships | AISStream with Open Waters AIS and optional AISHub fallbacks | Regional views, zoom 6+. Open Waters supports anonymous personal use. AISStream and AISHub use their own keys. | Stream or periodic regional snapshots |
 | Public transport | Agency vehicle positions plus estimated positions from Transitous realtime trip updates | No key. Zoom 10+, off by default. Coverage depends on feed availability. | Map refreshes about every 10 seconds. Upstream timing varies by feed. |
 | Available taxis | Open Taxi Data availability and vehicle metadata, where provided | No key. Zoom 11+, under Public transport. Coverage depends on upstream feeds. | About 60 seconds |

@@ -1,12 +1,43 @@
 # RETICOM
 
-**Team maps and push-to-talk for field exercises.** Run Field on Android and Command at the command post on Windows.
+**Team maps and push-to-talk for field exercises.** Run Field on Android and Command at the command post on Windows. Your team hosts its own data and brings its own network.
 
-[Download Field and Command](https://github.com/m-a-x-s-e-e-l-i-g/Reticom/releases/latest) · [See the maps](#choose-your-map) · [Run a first exercise](#run-a-first-exercise)
+[Download Field and Command](https://github.com/m-a-x-s-e-e-l-i-g/Reticom/releases/latest) · [Bring your own network](#bring-your-own-network) · [Browse map layers](#map-layers) · [See the maps](#choose-your-map) · [Run a first exercise](#run-a-first-exercise)
 
 ![Command with operator positions, a rendezvous point and team comms over Valletta](docs/screenshots/command-team-workspace.png)
 
 *Harbour Survey exercise. The screenshots use demo operators, messages and positions.*
+
+## Bring your own network
+
+**Reticom works without a central server or cloud account.** A Command laptop or Field phone runs your team, approves members, and keeps the team's map, messages and recordings. Reticulum carries signed team updates over encrypted links between members and the host.
+
+```mermaid
+flowchart LR
+    field["Approved Field phones"] <--> network["Reticulum over your links"]
+    network <--> host["Your Command or Field team host"]
+```
+
+- Use **local Wi-Fi or Ethernet** on site, even without Internet access. Nearby Field phones can use Bluetooth fallback when a Field phone is hosting and the devices support it.
+- Connect teams at different sites through **a Reticulum TCP node** you run or a community node you trust. A transport node forwards traffic. Your team host handles membership and keeps the shared history.
+- Use a **configured RNode over LoRa** for a radio link. Live push-to-talk depends on the capacity of the link. [Reticulum hardware and network options](https://reticulum.network/hardware.html)
+
+Downloaded maps and local GPS work offline. Satellite imagery and public live layers need Internet access. [Network setup and delivery](docs/technical-reference.md#how-team-connectivity-works) · [Team continuity](docs/team-continuity.md)
+
+## Map layers
+
+Open **Layers** in Command or the stacked-layers button in Field. Expand a group to see its layers and filters. **Active only** shows what's already on.
+
+| Group | Available layers |
+| --- | --- |
+| **Traffic & transport** | **Live aircraft** with a **Gliders & drones** sublayer, **Live boats & ships**, and **Public transport** with sublayers for **Available taxis**, **Parked shared bicycles**, and **Parked shared e-scooters**. |
+| **Terrain & map** | **Contour lines**, **National LiDAR elevation**, **Global bathymetry**, and **Night lights** from historical satellite imagery. |
+| **Alerts & disruptions** | **Road closures & disruptions**, **International NOTAMs** for aviation notices, **Disaster alerts**, and **Satellite heat detections** from NASA FIRMS. |
+| **Places & infrastructure** | **Military areas, airstrips & police**, based on publicly mapped features. |
+
+![Command's Map layers panel showing the base map picker, layer groups, shared overlays, and data source settings](docs/screenshots/command-intel-packs.png)
+
+Your team markers, routes and movement trails sit alongside the MGRS grid and any KML or KMZ files shared by the host. Public layer coverage varies by region and zoom. Layers such as NOTAMs and NASA FIRMS need provider access from your device or the team host. [Layer sources and coverage](docs/intel-providers.md) · [Shared map files](docs/maps-and-overlays.md#share-kml-and-kmz-files)
 
 ## Run a first exercise
 
@@ -52,7 +83,7 @@ You can also open **3D** with a Google Map Tiles API key. Tilt the view to look 
 
 Keep the map between **Ops** and **Comms**, move the panels where you want them, or switch to **Map only** for a briefing. Open **All Teams** when you need an overview across exercises. Individual team maps keep their own history, shared routes and settings.
 
-Turn on public layers when they help explain what’s around the team. Look at terrain contours, road closures, aircraft, vessels or public transport. Check the source and report time before relying on a public marker. [Command workspace](docs/command-workspace.md) · [Public layers and coverage](docs/intel-providers.md)
+Select a traffic marker to see where and when it was reported. Details and Follow depend on what the provider supplies. [Command workspace](docs/command-workspace.md) · [Traffic and transport layers](docs/live-traffic.md)
 
 ![Command displaying a taxi's report time, vehicle details, Follow and Navigate controls](docs/screenshots/command-taxi-details.png)
 

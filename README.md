@@ -2,6 +2,8 @@
 
 **Team maps and push-to-talk for field exercises.** Run Field on Android and Command at the command post on Windows. Your team hosts its own data and brings its own network.
 
+Try the [interactive demo on reticom.app](https://reticom.app/). Explore a harbour map and see how a field phone delivers queued updates when its connection returns.
+
 [Download Field and Command](https://github.com/m-a-x-s-e-e-l-i-g/Reticom/releases/latest) · [Bring your own network](#bring-your-own-network) · [Browse map layers](#map-layers) · [See the maps](#choose-your-map) · [Run a first exercise](#run-a-first-exercise)
 
 ![Command with operator positions, a rendezvous point and team comms over Valletta](docs/screenshots/command-team-workspace.png)
